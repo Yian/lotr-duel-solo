@@ -121,47 +121,18 @@ end
 -- CHAPTER CARD SELECTION
 -- ================================================================
 
--- Rows are 3 Z-units apart. A card covers another if they're ~1 row apart in Z
--- AND overlap in X. Uses ALL cards (face-up and face-down) as potential covers.
-local CHAPTER_ROW_SPACING = 3.0
-
-local function cardCoversOther(coverObj, otherObj)
-    local cp = coverObj.getPosition()
-    local op = otherObj.getPosition()
-    local zDiff = math.abs(cp.z - op.z)
-    if zDiff < CHAPTER_ROW_SPACING * 0.5 or zDiff > CHAPTER_ROW_SPACING * 1.5 then
-        return false  -- same row or too many rows away
-    end
-    local bC = coverObj.getBounds()
-    local bO = otherObj.getBounds()
-    return math.abs(bC.center.x - bO.center.x) < (bC.size.x + bO.size.x) / 2
-end
-
+-- Rows are 3 Z-units apart. Face-up rows always alternate with face-down rows,
+-- so face-up rows are always 6+ Z-units apart from each other. Only a face-up card
+-- from a mid-game flip can ever cover another face-up card at 3 Z-units distance.
 local function getChapterCards()
     local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
     if not zone then return {} end
-    local allObjs = {}
-    local faceUp = {}
-    for _, obj in ipairs(zone.getObjects()) do
-        if obj.type == "Card" then
-            table.insert(allObjs, obj)
-            if not obj.is_face_down then
-                local pos = obj.getPosition()
-                table.insert(faceUp, {obj = obj, x = pos.x, name = obj.getName()})
-            end
-        end
-    end
-    -- Keep only face-up cards not covered by any card (face-up or face-down)
     local cards = {}
-    for _, card in ipairs(faceUp) do
-        local covered = false
-        for _, other in ipairs(allObjs) do
-            if other ~= card.obj and cardCoversOther(other, card.obj) then
-                covered = true
-                break
-            end
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" and not obj.is_face_down then
+            local pos = obj.getPosition()
+            table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
         end
-        if not covered then table.insert(cards, card) end
     end
     table.sort(cards, function(a, b) return a.x < b.x end)
     return cards
@@ -183,6 +154,9 @@ end
 local function findBotCard(decision, charData)
     local cards = getChapterCards()
     if #cards == 0 then return nil end
+    local names = {}
+    for _, c in ipairs(cards) do names[#names+1] = (c.name ~= "" and c.name or "?") end
+    msg("Available cards: " .. table.concat(names, ", "))
 
     local ordered = {}
     if decision.dir == "LR" then
@@ -222,6 +196,9 @@ local function getCardZoneKey(obj)
     return "Skill"  -- default grey cards to skill zone
 end
 
+-- Coloured player board objects that have the card column snap points
+local PLAYER_BOARD_GUIDS = {["Red"] = "3f2e6b", ["Yellow"] = "97091a"}
+
 local function placeCardInBotZone(obj, botSide)
     local zoneKey  = getCardZoneKey(obj)
     local zoneGuid = players[botSide].playZones[zoneKey]
@@ -230,8 +207,27 @@ local function placeCardInBotZone(obj, botSide)
         msg("Could not find " .. zoneKey .. " zone for bot.")
         return
     end
-    local pos = zone.getPosition()
-    obj.setPositionSmooth({pos.x, pos.y + 0.5, pos.z}, false, false)
+    local zonePos = zone.getPosition()
+
+    -- Find nearest snap point on the player board to the zone centre
+    local target
+    local board = getObjectFromGUID(PLAYER_BOARD_GUIDS[botSide])
+    if board then
+        local best, bestDist = nil, math.huge
+        for _, snap in ipairs(board.getSnapPoints()) do
+            local wp = board.positionToWorld(snap.position)
+            local dx = wp.x - zonePos.x
+            local dz = wp.z - zonePos.z
+            local dist = dx*dx + dz*dz
+            if dist < bestDist then bestDist = dist; best = wp end
+        end
+        if best then target = {best.x, best.y + 0.3, best.z} end
+    end
+    if not target then
+        target = {zonePos.x, zonePos.y + 0.5, zonePos.z}
+    end
+
+    obj.setPositionSmooth(target, false, false)
     msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone.")
 end
 
