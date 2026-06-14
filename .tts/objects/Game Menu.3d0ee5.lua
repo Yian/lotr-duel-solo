@@ -15,7 +15,10 @@ local setup = {
     ["shire"] = true,
     ["grond"] = true,
     ["allies"] = false,
-    ["sfx"] =true,
+    ["sfx"] = true,
+    ["solo"] = false,
+    ["botSide"] = "Red",
+    ["botCharacter"] = "Witch-King",
 }
 
 local pageIndex = 1
@@ -121,7 +124,13 @@ function setupChapter(color, input)
         winner = "",
         condition = "",
         startTime = os.time(),
+        solo = setup["solo"],
+        botSide = setup["botSide"],
+        botCharacter = setup["botCharacter"],
     })
+    if setup["solo"] then
+        Global.call("setSoloMode", {enabled = true, botSide = setup["botSide"], character = setup["botCharacter"]})
+    end
 
     Wait.condition(function()
         MusicPlayer.repeat_track = true

@@ -85,6 +85,9 @@ game = {currentPlayer = 1,
     condition = "",
     startTime = nil,
     sfx = true,
+    solo = false,
+    botSide = "Red",
+    botCharacter = "Witch-King",
 }
 
 function onSave()
@@ -100,6 +103,11 @@ function onSave()
         grond = game.grond,
         startTime = game.startTime,
         sfx = game.sfx,
+        solo = game.solo,
+        botSide = game.botSide,
+        botCharacter = game.botCharacter,
+        soloDeck = soloDeck,
+        soloDiscard = soloDiscard,
         playerData = {}
     }
     for _, player in pairs(players) do
@@ -153,6 +161,11 @@ function onLoad(save)
         game.grond = data.grond
         game.sfx = data.sfx
         game.startTime = data.startTime
+        game.solo = data.solo or false
+        game.botSide = data.botSide or "Red"
+        game.botCharacter = data.botCharacter or "Witch-King"
+        if data.soloDeck then soloDeck = data.soloDeck end
+        if data.soloDiscard then soloDiscard = data.soloDiscard end
 
         for _, player in pairs(players) do
 			local side = player.name
@@ -242,6 +255,9 @@ function startNewChapterCoroutine()
     wait(0.6)
 
     players.turn(players.getColor(game.currentPlayer))
+    if game.solo and players.getColor(game.currentPlayer) == game.botSide then
+        Wait.time(startBotTurn, 1.5)
+    end
     return 1
 end
 
@@ -309,6 +325,9 @@ function endTurn(player, button)
         startLuaCoroutine(Global, "startNewChapterCoroutine")
     else
         players.turn(players.getColor(game.currentPlayer))
+        if game.solo and players.getColor(game.currentPlayer) == game.botSide then
+            Wait.time(startBotTurn, 1.5)
+        end
     end
 end
 
@@ -654,7 +673,41 @@ function onChat(text)
 		Wait.time(function ()
             printToAll("Logging is " .. (LOGGING == true and "[FFFFFF]ON[-]" or "[FFFFFF]OFF[-]"), colors["Silver"])
 		end, 0.1)
-	end
+	elseif text == "!solo" then
+        setSoloMode({enabled = not game.solo, botSide = game.botSide, character = game.botCharacter})
+    elseif text == "!solo sauron" then
+        setSoloMode({enabled = true, botSide = "Red", character = game.botCharacter})
+    elseif text == "!solo fellowship" then
+        setSoloMode({enabled = true, botSide = "Yellow", character = game.botCharacter})
+    elseif text == "!solo off" then
+        setSoloMode({enabled = false, botSide = game.botSide, character = game.botCharacter})
+    elseif text == "!solo status" then
+        local status = game.solo and "ON" or "OFF"
+        local side = game.botSide == "Red" and "Sauron" or "Fellowship"
+        broadcastToAll("[Solo] " .. status .. " | Bot: " .. side .. " | Character: " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo help" then
+        broadcastToAll("[Solo Commands] !solo | !solo sauron | !solo fellowship | !solo off | !solo status | !solo <character>", colors["Silver"])
+        broadcastToAll("[Characters] witch-king | galadriel | tom-bombadil | saruman | elrond | smaug | sauron | gandalf | eowyns-stew", colors["Silver"])
+    else
+        local charCmd = text:match("^!solo (.+)$")
+        if charCmd then
+            local charMap = {
+                ["witch-king"]   = "Witch-King",
+                ["galadriel"]    = "Galadriel",
+                ["tom-bombadil"] = "Tom Bombadil",
+                ["saruman"]      = "Saruman",
+                ["elrond"]       = "Elrond",
+                ["smaug"]        = "Smaug",
+                ["sauron"]       = "Sauron",
+                ["gandalf"]      = "Gandalf",
+                ["eowyns-stew"]  = "Eowyn's Stew",
+            }
+            local charName = charMap[charCmd:lower()]
+            if charName then
+                setSoloMode({enabled = game.solo, botSide = game.botSide, character = charName})
+            end
+        end
+    end
 end
 
 function assignPlayerColor(player)
@@ -830,5 +883,340 @@ function wait(seconds)
     while os.time() - start < seconds do
         coroutine.yield()
     end
+end
+
+-- ============================================================
+-- SOLO BOT (inline module — based on Solo Variant 1.3 by Tommaso_Martinoli)
+-- Setup via chat: !solo, !solo sauron, !solo fellowship, !solo <character>, !solo status, !solo help
+-- ============================================================
+
+local SOLO_CHARACTERS = {
+    ["Witch-King"]   = { power = "unit",      repeatSym = "ring", preferred = {"Red"} },
+    ["Galadriel"]    = { power = "unit",      repeatSym = "ring", preferred = {"Red"} },
+    ["Tom Bombadil"] = { power = "coins3",    repeatSym = nil,    preferred = {} },
+    ["Saruman"]      = { power = "move2",     repeatSym = "ring", preferred = {"Green"} },
+    ["Elrond"]       = { power = "move2",     repeatSym = "ring", preferred = {"Green"} },
+    ["Smaug"]        = { power = "coins",     repeatSym = nil,    preferred = {"Yellow"} },
+    ["Sauron"]       = { power = "unit",      repeatSym = "ring", preferred = {"Blue"} },
+    ["Gandalf"]      = { power = "unit",      repeatSym = "ring", preferred = {"Blue"} },
+    ["Eowyn's Stew"] = { power = "unitcoins", repeatSym = "ring", preferred = {"Blue"} },
+}
+
+-- 12 Decision cards from the PDF (page 11).
+-- "Preferred" in priority = character's preferred color(s).
+-- dir "LR" = evaluate chapter cards left-to-right; "RL" = right-to-left.
+local SOLO_DECISION_CARDS = {
+    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"},    repeat_ = "ring" },
+    { dir = "RL", priority = {"Red",        "BlueRed", "Preferred"}, repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed",   "Green",   "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Red",     "BlueRed"},   repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed",   "Green",   "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Red",     "BlueRed"},   repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed",   "Red",     "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Green",   "BlueRed"},   repeat_ = "ring" },
+    { dir = "LR", priority = {"Green",     "Red",     "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Green",   "Red"},        repeat_ = "ring" },
+    { dir = "LR", priority = {"Green",     "Red",     "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Green",   "Red"},        repeat_ = "ring" },
+}
+
+local CHAPTER_ZONE_GUID    = "6f7947"
+local LANDMARK_SLOT_GUIDS  = {"cccc28", "16ed95", "25ca85"}
+local LANDMARK_BASE_COST   = {7, 5, 2}
+local REGION_GUIDS         = {"e80bf4", "449256", "80d93f", "9e8841", "c78a97", "99fa90", "33798b"}
+local REGION_NAMES         = {
+    ["e80bf4"] = "Arnor",      ["449256"] = "Gondor",   ["80d93f"] = "Rohan",
+    ["9e8841"] = "Lindon",     ["c78a97"] = "Rhovanion", ["99fa90"] = "Enedwaith",
+    ["33798b"] = "Mordor",
+}
+
+soloDeck    = {}
+soloDiscard = {}
+
+local function soloMsg(msg)
+    broadcastToAll("[BOT] " .. msg, colors["Purple"])
+end
+
+local function soloShuffle(t)
+    for i = #t, 2, -1 do
+        local j = math.random(i)
+        t[i], t[j] = t[j], t[i]
+    end
+end
+
+local function soloInitDeck()
+    soloDeck = {}
+    soloDiscard = {}
+    for i = 1, #SOLO_DECISION_CARDS do soloDeck[i] = i end
+    soloShuffle(soloDeck)
+end
+
+local function soloDrawCard()
+    if #soloDeck == 0 then
+        soloDeck = soloDiscard
+        soloDiscard = {}
+        soloShuffle(soloDeck)
+        soloMsg("Decision deck empty — reshuffled discard.")
+    end
+    local idx = table.remove(soloDeck, 1)
+    table.insert(soloDiscard, idx)
+    return SOLO_DECISION_CARDS[idx], idx
+end
+
+local function getChapterCards()
+    local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
+    if not zone then return {} end
+    local cards = {}
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" then
+            local pos = obj.getPosition()
+            table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
+        end
+    end
+    table.sort(cards, function(a, b) return a.x < b.x end)
+    return cards
+end
+
+local function cardMatchesPriority(obj, priorityColor, charPreferred)
+    if priorityColor == "Preferred" then
+        for _, pc in ipairs(charPreferred) do
+            if obj.hasTag(pc) then return true end
+        end
+        return false
+    elseif priorityColor == "BlueRed" then
+        return obj.hasTag("Blue") or obj.hasTag("Red")
+    else
+        return obj.hasTag(priorityColor)
+    end
+end
+
+local function findBotCard(decision, charData)
+    local cards = getChapterCards()
+    if #cards == 0 then return nil end
+
+    local ordered = {}
+    if decision.dir == "LR" then
+        for i = 1, #cards do ordered[i] = cards[i] end
+    else
+        for i = #cards, 1, -1 do table.insert(ordered, cards[i]) end
+    end
+
+    local side = decision.dir == "LR" and "LEFT" or "RIGHT"
+
+    for _, priorityColor in ipairs(decision.priority) do
+        for pos, entry in ipairs(ordered) do
+            if cardMatchesPriority(entry.obj, priorityColor, charData.preferred) then
+                local ordinal = pos == 1 and "1st" or pos == 2 and "2nd" or pos == 3 and "3rd" or (pos .. "th")
+                local label = priorityColor == "Preferred"
+                    and table.concat(charData.preferred, "/") .. " (preferred)"
+                    or priorityColor
+                local displayName = entry.name ~= "" and (" (" .. entry.name .. ")") or ""
+                return {
+                    desc = label .. " card — " .. ordinal .. " from " .. side .. displayName,
+                    colorHint = priorityColor,
+                }
+            end
+        end
+    end
+
+    -- Fallback: first card in direction regardless of color
+    local first = ordered[1]
+    local displayName = first and first.name ~= "" and (" (" .. first.name .. ")") or ""
+    return {
+        desc = "any card — 1st from " .. side .. displayName .. " (no color match found)",
+        colorHint = nil,
+    }
+end
+
+local function getBotRegions(botSide)
+    local result = {}
+    for _, guid in ipairs(REGION_GUIDS) do
+        local zone = getObjectFromGUID(guid)
+        if zone then
+            local botU, playerU, botFort, playerFort = 0, 0, false, false
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.hasTag("Unit") then
+                    if obj.hasTag(botSide) then botU = botU + 1 else playerU = playerU + 1 end
+                elseif obj.hasTag("Fortress") then
+                    if obj.hasTag(botSide) then botFort = true else playerFort = true end
+                end
+            end
+            table.insert(result, {name = REGION_NAMES[guid], botU = botU, playerU = playerU, botFort = botFort, playerFort = playerFort})
+        end
+    end
+    return result
+end
+
+local function advisePlacement(botSide, numUnits)
+    local regions = getBotRegions(botSide)
+    local botRegionCount = 0
+    for _, r in ipairs(regions) do
+        if r.botU > 0 or r.botFort then botRegionCount = botRegionCount + 1 end
+    end
+
+    -- Priority 1: 7th region → Conquer Victory
+    if botRegionCount == 6 then
+        for _, r in ipairs(regions) do
+            if r.botU == 0 and not r.botFort then
+                soloMsg("  ↳ Place " .. numUnits .. " unit(s) in " .. r.name .. " for CONQUER VICTORY!")
+                return
+            end
+        end
+    end
+    -- Priority 2: region with no bot presence
+    for _, r in ipairs(regions) do
+        if r.botU == 0 and not r.botFort then
+            soloMsg("  ↳ Place " .. numUnits .. " unit(s) in " .. r.name .. " (no bot presence)")
+            return
+        end
+    end
+    -- Priority 3: contest player (no fortress)
+    for _, r in ipairs(regions) do
+        if r.playerU > 0 and r.playerU <= numUnits and not r.playerFort then
+            soloMsg("  ↳ Place " .. numUnits .. " unit(s) in " .. r.name .. " (contest — player has no fortress)")
+            return
+        end
+    end
+    -- Priority 4: contest player (with fortress)
+    for _, r in ipairs(regions) do
+        if r.playerU > 0 and r.playerU <= numUnits then
+            soloMsg("  ↳ Place " .. numUnits .. " unit(s) in " .. r.name .. " (contest — player has fortress)")
+            return
+        end
+    end
+    -- Priority 5: roll die
+    local roll = math.random(#regions)
+    soloMsg("  ↳ No clear target. Roll die → place " .. numUnits .. " unit(s) in " .. regions[roll].name)
+end
+
+local function announcePower(charData, botSide)
+    local p = charData.power
+    if p == "unit" then
+        soloMsg("Character power: place 1 unit (same priorities as Red card):")
+        advisePlacement(botSide, 1)
+    elseif p == "move2" then
+        soloMsg("Character power: 2 movements (Purple card movement priorities).")
+    elseif p == "coins3" then
+        soloMsg("Character power: gain 3 coins from supply.")
+    elseif p == "coins" then
+        soloMsg("Character power: gain coins per card value.")
+    elseif p == "unitcoins" then
+        soloMsg("Character power: place 1 unit + gain 3 coins.")
+        advisePlacement(botSide, 1)
+    end
+end
+
+local function announceCardEffect(card, botSide)
+    local hint = card.colorHint
+    if hint == "Red" then
+        soloMsg("RED card → bot places all available units:")
+        advisePlacement(botSide, 2)
+    elseif hint == "Blue" or hint == "BlueRed" then
+        soloMsg("BLUE card → advance bot Quest track (move Nazgûl or Frodo+Sam forward per card value). Resolve bonuses.")
+    elseif hint == "Green" then
+        soloMsg("GREEN card → bot takes a Race token.")
+        soloMsg("  ↳ 2 matching Race symbols: reveal top 2 from pile, roll die to choose.")
+        soloMsg("  ↳ 3 different Race symbols: reveal top from each of 3 piles, roll die to choose.")
+    elseif hint == "Yellow" or hint == "Preferred" then
+        soloMsg("YELLOW card → bot collects coins. Bot NEVER discards a card for coins.")
+    elseif hint == "Grey" or hint == "Skill" then
+        soloMsg("GREY/Skill card → bot ignores Skills. Discard this card without effect.")
+    elseif hint == "Purple" then
+        soloMsg("PURPLE card → bot removes player coins/units (first), then moves units (Purple priorities).")
+    else
+        soloMsg("Play the " .. card.desc .. " in the appropriate zone and resolve its effect.")
+    end
+end
+
+local function getAvailableLandmarks()
+    local available = {}
+    for _, guid in ipairs(LANDMARK_SLOT_GUIDS) do
+        local zone = getObjectFromGUID(guid)
+        if zone then
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.type == "Tile" or obj.type == "Card" then
+                    table.insert(available, obj.getName())
+                end
+            end
+        end
+    end
+    return available
+end
+
+function setSoloMode(args)
+    game.solo      = args.enabled
+    game.botSide   = args.botSide or "Red"
+    game.botCharacter = args.character or "Witch-King"
+    if game.solo then
+        soloInitDeck()
+        local sideName = game.botSide == "Red" and "Sauron" or "Fellowship"
+        broadcastToAll("Solo mode ON — bot plays " .. sideName .. " as " .. game.botCharacter .. ". Type !solo help for commands.", colors["Light Green"])
+    else
+        broadcastToAll("Solo mode OFF.", colors["Silver"])
+    end
+end
+
+function startBotTurn()
+    if not game.solo or game.chapterCount < 1 then return end
+
+    local botSide   = game.botSide
+    local charData  = SOLO_CHARACTERS[game.botCharacter]
+    if not charData then
+        soloMsg("Unknown character '" .. tostring(game.botCharacter) .. "'. Type !solo <character> to set one.")
+        return
+    end
+
+    local sideName = botSide == "Red" and "Sauron" or "Fellowship"
+    soloMsg("====== BOT TURN (" .. game.botCharacter .. " / " .. sideName .. ") ======")
+
+    -- Step 1: Check landmark purchase
+    local botPlayer     = players[botSide]
+    local botCoins      = players.getCoinCount(botPlayer)
+    local botRegions    = players.getRegionsCount(botPlayer)
+    local baseCost      = LANDMARK_BASE_COST[game.chapterCount] or 2
+    local landmarkCost  = baseCost + botRegions
+    local availableLMs  = getAvailableLandmarks()
+
+    soloMsg("Coins: " .. botCoins .. " | Landmark cost: " .. landmarkCost .. " (" .. baseCost .. " base + " .. botRegions .. " fortresses) | Available tiles: " .. #availableLMs)
+
+    if botCoins >= landmarkCost and #availableLMs > 0 then
+        if botRegions == 6 then
+            soloMsg("LANDMARK: Bot buys the tile that places a fortress in its 7th region (Conquer Victory). Cost: " .. landmarkCost .. " coins. Execute this now.")
+        else
+            local roll = math.random(6)
+            local pick = math.min(roll, #availableLMs)
+            soloMsg("LANDMARK: Bot buys a tile. Roll d6 = " .. roll .. " → pick tile #" .. pick .. ": " .. (availableLMs[pick] or "?") .. ". Cost: " .. landmarkCost .. " coins. Execute this now.")
+        end
+        soloMsg("====== BOT TURN END — your turn ======")
+        return
+    end
+
+    -- Step 2: Draw Decision card
+    local decision, cardIdx = soloDrawCard()
+    local priorityStr = table.concat(decision.priority, " → ")
+    soloMsg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] Priorities: " .. priorityStr)
+
+    -- Step 3: Find and announce chapter card
+    local card = findBotCard(decision, charData)
+    if not card then
+        soloMsg("No chapter cards in the zone. Bot passes.")
+        soloMsg("====== BOT TURN END — your turn ======")
+        return
+    end
+    soloMsg("PLAY: " .. card.desc)
+    announceCardEffect(card, botSide)
+
+    -- Step 4: Character power
+    announcePower(charData, botSide)
+
+    -- Step 5: Repeat turn check
+    if charData.repeatSym and decision.repeat_ == charData.repeatSym then
+        soloMsg("REPEAT TURN — Decision symbol matches character. Bot takes another turn!")
+        soloMsg("====== (execute above first, then bot goes again) ======")
+        Wait.time(startBotTurn, 2)
+        return
+    end
+
+    soloMsg("====== BOT TURN END — your turn ======")
 end
 
