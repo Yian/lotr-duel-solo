@@ -647,20 +647,20 @@ function selectMode(player, mode)
         self.UI.show("sideSelector")
     else
         setup["solo"] = false
-        self.UI.setAttribute("mode2PlayerBtn", "color", "rgba(250,197,28,0.3)")
-        self.UI.setAttribute("modeSoloBtn",    "color", "")
+        self.UI.setAttribute("mode2PlayerBtn", "color", "rgba(250,197,28,0.85)")
+        self.UI.setAttribute("modeSoloBtn",    "color", "rgba(255,255,255,0.35)")
     end
 end
 
 function selectSide(player, side)
     if side == "fellowship" then
         setup["botSide"] = "Red"
-        self.UI.setAttribute("sideFellowshipBtn", "color", "rgba(250,197,28,0.3)")
-        self.UI.setAttribute("sideSauronBtn",     "color", "")
+        self.UI.setAttribute("sideFellowshipBtn", "color", "rgba(250,197,28,0.85)")
+        self.UI.setAttribute("sideSauronBtn",     "color", "rgba(255,255,255,0.35)")
     else
         setup["botSide"] = "Yellow"
-        self.UI.setAttribute("sideSauronBtn",     "color", "rgba(250,197,28,0.3)")
-        self.UI.setAttribute("sideFellowshipBtn", "color", "")
+        self.UI.setAttribute("sideSauronBtn",     "color", "rgba(250,197,28,0.85)")
+        self.UI.setAttribute("sideFellowshipBtn", "color", "rgba(255,255,255,0.35)")
     end
 end
 
