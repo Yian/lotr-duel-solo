@@ -2,6 +2,188 @@ local colors = require("colors")
 local loc = require("localization")
 local ui = require("ui")
 
+local GAME_MENU_XML = [[
+<Defaults>
+    <Text class="title" font="Fonts/Ringbearer" fontSize="500" color="White" outline="Black" outlineSize="12"/>
+    <Text class="btnText" font="Fonts/Ringbearer" fontStyle="Bold" fontSize="400" color="#FAC51C" outline="Black" outlineSize="10"/>
+    <Text class="anironLabel" shadow="rgba(0 0 0 0.6)" shadowDistance="20 -20" offsetXY="0 -1500" fontSize="240" color="White" font="Aniron"/>
+    <Text class="langName" color="White" shadow="rgba(0 0 0 0.6)" shadowDistance="20 -20" fontSize="240" font="Aniron"/>
+    <Button class="switchTileBtn" width="2400" height="2400"/>
+    <Button class="mainBtn" width="5000" height="1953" sprite="MainButton"/>
+    <Button class="langBtn" padding="300 300 0 0" iconWidth="400" width="3200" height="680" color="" onClick="selectLanguage()" onMouseEnter="langHover()" onMouseExit="langUnhover()"/>
+    <Button class="currentLangBtn" width="3200" height="680" padding="300 300 0 0" iconWidth="400" color="White" sprite="FrameSelected"/>
+    <Image class="logo" scale="3 3" width="1500" height="1000"/>
+    <HorizontalLayout class="contentList" height="500" showAnimation="FadeIn" hideAnimation="FadeOut"/>
+</Defaults>
+
+<Panel color="rgba(0 0 0 0.2)" scale="0.02 0.02" position="0 0 -12" rotation="0 0 180">
+    <Panel id="setup" active="true" showAnimation="FadeIn" hideAnimation="FadeOut">
+        <Panel active="true">
+            <Button offsetXY="-200 -140" width="1600" height="750" sprite="RectButton" rectAlignment="UpperRight" onClick="switchOption(sfx)">
+                <Text id="sfxText" class="btnText" fontSize="200">SFX: ON</Text>
+            </Button>
+        </Panel>
+        <Panel>
+            <Button offsetXY="-1800 -140" width="1000" height="750" sprite="RectButton" rectAlignment="UpperRight" onClick="showLanguageList">
+                <Image id="langIcon" width="400" sprite="en_icon" preserveAspect="true"/>
+            </Button>
+        </Panel>
+        <Panel>
+            <Button id="backBtn" active="false" offsetXY="200 -140" onClick="prevPage" showAnimation="FadeIn" hideAnimation="FadeOut" animationDuration="0.15" width="1200" height="750" sprite="RectButton" rectAlignment="UpperLeft">
+                <Text class="btnText" fontSize="500">←</Text>
+            </Button>
+        </Panel>
+        <Panel offsetXY="0 -1000" height="800" color="rgba(0 0 0 0.66)" rectAlignment="UpperCenter">
+            <Text id="setupTitle" class="title">Promo Tiles:</Text>
+        </Panel>
+        <VerticalLayout padding="2000 2000 1800 1000" childAlignment="UpperCenter">
+        <Panel>
+            <HorizontalLayout id="promoTiles" class="contentList">
+                <Panel>
+                    <Button id="shireBtn" class="switchTileBtn" sprite="shire" onClick="switchExpansion(shire)"/>
+                    <Text id="shireLabel" class="anironLabel" text="The Shire"/>
+                </Panel>
+                <Panel>
+                    <Button id="grondBtn" class="switchTileBtn" sprite="grond" onClick="switchExpansion(grond)"/>
+                    <Text id="grondLabel" class="anironLabel" text="Grond"/>
+                </Panel>
+            </HorizontalLayout>
+            <HorizontalLayout id="expansions" active="false" class="contentList">
+                <Panel>
+                    <Button id="alliesBtn" class="switchTileBtn" sprite="allies_disabled" onClick="switchExpansion(allies)"/>
+                    <Text id="alliesLabel" class="anironLabel" text="Allies"/>
+                </Panel>
+            </HorizontalLayout>
+            <HorizontalLayout id="gameMode" active="false" class="contentList" childAlignment="MiddleCenter" spacing="600">
+                <Panel>
+                    <Button id="mode2PlayerBtn" width="3000" height="1400" sprite="RectButton" onClick="selectMode(2player)">
+                        <Text id="mode2PlayerText" class="btnText" fontSize="260">2 Player</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="modeSoloBtn" width="3000" height="1400" sprite="RectButton" onClick="selectMode(solo)">
+                        <Text id="modeSoloText" class="btnText" fontSize="260">Solo</Text>
+                    </Button>
+                </Panel>
+            </HorizontalLayout>
+            <HorizontalLayout id="sideSelector" active="false" class="contentList" childAlignment="MiddleCenter" spacing="600">
+                <Panel>
+                    <Button id="sideFellowshipBtn" width="3000" height="1400" sprite="RectButton" onClick="selectSide(fellowship)">
+                        <Text class="btnText" fontSize="220">Fellowship</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="sideSauronBtn" width="3000" height="1400" sprite="RectButton" onClick="selectSide(sauron)">
+                        <Text class="btnText" fontSize="220">Sauron</Text>
+                    </Button>
+                </Panel>
+            </HorizontalLayout>
+        </Panel>
+        <Panel>
+            <Button id="mainBtn" class="mainBtn" offsetXY="0 -500" onClick="nextPage">
+                <Text id="mainBtnText" class="btnText">Confirm</Text>
+            </Button>
+        </Panel>
+        </VerticalLayout>
+    </Panel>
+
+    <Panel id="languageList" active="false" hideAnimation="FadeOut" showAnimation="SlideIn_Right" showAnimationDuration="1">
+        <Panel offsetXY="0 -1000" height="800" color="rgba(0 0 0 0.66)" rectAlignment="UpperCenter">
+            <Text id="langTitle" class="title">Language:</Text>
+        </Panel>
+        <Panel padding="2000 2000 1800 2380" childAlignment="UpperCenter">
+        <VerticalLayout spacing="400" childAlignment="UpperCenter">
+        <Panel padding="0 0 400 0">
+            <HorizontalLayout spacing="1200">
+            <VerticalLayout>
+                <Panel>
+                    <Button id="en" icon="en_icon" class="currentLangBtn" text="English">
+                        <Text id="enLabel" color="#FAC51C" class="langName">English</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="ua" icon="ua_icon" class="langBtn" text="Українська">
+                        <Text id="uaLabel" class="langName">Українська</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="fr" icon="fr_icon" class="langBtn" text="Français">
+                        <Text id="frLabel" class="langName">Français</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="it" icon="it_icon" class="langBtn" text="Italiano">
+                        <Text id="itLabel" class="langName">Italiano</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="ja" icon="ja_icon" class="langBtn" text="日本語">
+                        <Text id="jaLabel" class="langName">日本語</Text>
+                    </Button>
+                </Panel>
+            </VerticalLayout>
+            <VerticalLayout>
+                <Panel>
+                    <Button id="de" icon="de_icon" class="langBtn" text="Deutsch">
+                        <Text id="deLabel" class="langName">Deutsch</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="pl" icon="pl_icon" class="langBtn" text="Polski">
+                        <Text id="plLabel" class="langName">Polski</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="es" icon="es_icon" class="langBtn" text="Español">
+                        <Text id="esLabel" class="langName">Español</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="nl" icon="nl_icon" class="langBtn" text="Nederlands">
+                        <Text id="nlLabel" class="langName">Nederlands</Text>
+                    </Button>
+                </Panel>
+                <Panel>
+                    <Button id="ko" icon="ko_icon" class="langBtn" text="한국어">
+                        <Text id="koLabel" class="langName">한국어</Text>
+                    </Button>
+                </Panel>
+            </VerticalLayout>
+            </HorizontalLayout>
+        </Panel>
+        <Panel>
+            <Button id="langBtn" class="mainBtn" offsetXY="0 -500" onClick="confirmLanguage()">
+                <Text id="langBtnText" class="btnText">Confirm</Text>
+            </Button>
+        </Panel>
+        </VerticalLayout>
+        </Panel>
+    </Panel>
+
+    <Panel id="gameOver" active="false" hideAnimation="FadeOut" showAnimation="FadeIn">
+        <Image color="rgba(0, 0, 0, 0)"/>
+        <Panel offsetXY="0 -1000" height="800" color="rgba(0 0 0 0.66)" rectAlignment="UpperCenter">
+            <Text id="leaderboardTitle" class="title">Leaderbord</Text>
+        </Panel>
+        <VerticalLayout padding="2000 2000 2500 2500" childAlignment="UpperCenter">
+            <Panel>
+                <InputField id="comment" onEndEdit="updateStatsComment" width="6800" height="2000" caretWidth="32" lineType="MultiLineSubmit" fontSize="280" selectionColor="#FAC51C" colors="rgba(0,0,0,0.8)|rgba(0,0,0,0.8)|rgba(0,0,0,0.8)|rgba(0,0,0,0.4)" font="Aniron" textColor="White" placeholder="(Optional comment)" characterLimit="60"/>
+            </Panel>
+            <Panel>
+                <Button class="mainBtn" onClick="sendStats">
+                    <Text id="sendStatsBtn" class="btnText">Send Stats</Text>
+                </Button>
+            </Panel>
+        </VerticalLayout>
+        <Panel>
+            <Button width="2200" height="500" color="rgba(0,0,0,0)" offsetXY="0 -2500" onClick="closeStats">
+                <Text id="noThanksText" class="anironLabel" color="rgba(0.9,0.9,0.9, 0.7)" fontSize="200" fontStyle="Italic">No, thanks</Text>
+            </Button>
+        </Panel>
+    </Panel>
+</Panel>
+]]
+
 local SELECTOR_GUID = "08097a"
 
 -- Language handling
@@ -18,25 +200,21 @@ local setup = {
     ["sfx"] = true,
     ["solo"] = false,
     ["botSide"] = "Red",
-    ["botCharacter"] = "Witch-King",
 }
 
 local pageIndex = 1
 local mainButton = "CONFIRM"
 local pages = {
-    {
-        title = "PROMO_TILES",
-        id = "promoTiles",
-    },
-    {
-        title = "EXPANSIONS",
-        id = "expansions",
-    },
+    { title = "PROMO_TILES", id = "promoTiles" },
+    { title = "EXPANSIONS",  id = "expansions" },
+    { title = "GAME_MODE",   id = "gameMode" },
 }
 
 function onLoad()
     self.setLock(true)
     self.interactable = false
+
+    self.UI.setXml(GAME_MENU_XML)
 
     rules = getObjectFromGUID(Global.getVar("RULES_GUID"))
     if not rules then print("Rules not found") return end
@@ -44,8 +222,7 @@ function onLoad()
     alliesRules = getObjectFromGUID(Global.getVar("ALLIES_RULES_GUID"))
     if not alliesRules then print("Allies Rules not found") return end
 
-    -- Initialize the language system after loading
-    initializeLanguage()
+    Wait.condition(initializeLanguage, function() return not self.UI.loading end)
 end
 
 
@@ -93,6 +270,7 @@ function prevPage(player, input)
     pageIndex = math.max(1, pageIndex - 1)
 
     self.UI.setAttribute("setupTitle", "text", loc.get(pages[pageIndex].title, Global.getVar("LANG")))
+    self.UI.hide("sideSelector")
     self.UI.hide(pages[pageIndex + 1].id)
     self.UI.show(pages[pageIndex].id)
 
@@ -115,22 +293,19 @@ function setupChapter(color, input)
     Global.UI.show("switchHUD")
     Global.UI.show("HUD")
 
-    Global.setTable("game", {chapterCount = 1,
+    Global.setTable("game", {
+        chapterCount = 1,
         currentPlayer = 1,
         shire = setup["shire"],
         grond = setup["grond"],
         allies = setup["allies"],
         sfx = setup["sfx"],
+        solo = setup["solo"],
+        botSide = setup["botSide"],
         winner = "",
         condition = "",
         startTime = os.time(),
-        solo = setup["solo"],
-        botSide = setup["botSide"],
-        botCharacter = setup["botCharacter"],
     })
-    if setup["solo"] then
-        Global.call("setSoloMode", {enabled = true, botSide = setup["botSide"], character = setup["botCharacter"]})
-    end
 
     Wait.condition(function()
         MusicPlayer.repeat_track = true
@@ -418,5 +593,29 @@ function switchExpansion(player, name)
     else
         setup[name] = true
         self.UI.setAttribute(btnId, "sprite", name)
+    end
+end
+
+function selectMode(player, mode)
+    if mode == "solo" then
+        setup["solo"] = true
+        self.UI.hide("gameMode")
+        self.UI.show("sideSelector")
+    else
+        setup["solo"] = false
+        self.UI.setAttribute("mode2PlayerBtn", "color", "rgba(250,197,28,0.3)")
+        self.UI.setAttribute("modeSoloBtn",    "color", "")
+    end
+end
+
+function selectSide(player, side)
+    if side == "fellowship" then
+        setup["botSide"] = "Red"
+        self.UI.setAttribute("sideFellowshipBtn", "color", "rgba(250,197,28,0.3)")
+        self.UI.setAttribute("sideSauronBtn",     "color", "")
+    else
+        setup["botSide"] = "Yellow"
+        self.UI.setAttribute("sideSauronBtn",     "color", "rgba(250,197,28,0.3)")
+        self.UI.setAttribute("sideFellowshipBtn", "color", "")
     end
 end

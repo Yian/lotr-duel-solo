@@ -120,11 +120,14 @@ local usedCards = {}
 LOGGING = true
 LANG = loc.default
 
-game = {currentPlayer = 1,
+game = {
+    currentPlayer = 1,
     chapterCount = 0,
     shire = true,
     grond = true,
     allies = false,
+    solo = false,
+    botSide = "Red",
     winner = "",
     condition = "",
     startTime = nil,
@@ -323,6 +326,16 @@ local function endGame(winner, state)
 end
 
 --- Handles end turn button click, processes turn end logic
+function setSoloMode(args)
+    game.solo = args.solo or false
+    game.botSide = args.botSide or "Red"
+end
+
+function startBotTurn()
+    local side = game.botSide == "Red" and "Sauron" or "Fellowship"
+    broadcastToAll("[Bot] " .. side .. "'s turn — bot is deciding...", {r=0.8, g=0.6, b=0.1})
+end
+
 -- @param player table The player object who clicked the button
 -- @param button string The button ID that was clicked
 function endTurn(player, button)
@@ -353,6 +366,9 @@ function endTurn(player, button)
         startLuaCoroutine(Global, "startNewChapterCoroutine")
     else
         players.turn(players.getColor(game.currentPlayer))
+        if game.solo and players.getColor(game.currentPlayer) == game.botSide then
+            Wait.time(startBotTurn, 1.5)
+        end
     end
 end
 
@@ -1125,6 +1141,7 @@ local localization = {
         LANG_CHANGED = "✔ Language changed to English",
         PROMO_TILES = "Promo Tiles",
         EXPANSIONS = "Expansions",
+        GAME_MODE = "Game Mode",
         ALLIES = "Allies",
         CONFIRM = "Confirm",
         START_GAME = "Start Chapter I",
