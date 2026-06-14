@@ -121,33 +121,42 @@ end
 -- CHAPTER CARD SELECTION
 -- ================================================================
 
+-- Rows are 3 Z-units apart. A card covers another if they're ~1 row apart in Z
+-- AND overlap in X. Uses ALL cards (face-up and face-down) as potential covers.
+local CHAPTER_ROW_SPACING = 3.0
+
 local function cardCoversOther(coverObj, otherObj)
-    local coverPos = coverObj.getPosition()
-    local otherPos = otherObj.getPosition()
-    if coverPos.y <= otherPos.y + 0.05 then return false end  -- not above it
+    local cp = coverObj.getPosition()
+    local op = otherObj.getPosition()
+    local zDiff = math.abs(cp.z - op.z)
+    if zDiff < CHAPTER_ROW_SPACING * 0.5 or zDiff > CHAPTER_ROW_SPACING * 1.5 then
+        return false  -- same row or too many rows away
+    end
     local bC = coverObj.getBounds()
     local bO = otherObj.getBounds()
-    local overlapX = math.abs(bC.center.x - bO.center.x) < (bC.size.x + bO.size.x) / 2
-    local overlapZ = math.abs(bC.center.z - bO.center.z) < (bC.size.z + bO.size.z) / 2
-    return overlapX and overlapZ
+    return math.abs(bC.center.x - bO.center.x) < (bC.size.x + bO.size.x) / 2
 end
 
 local function getChapterCards()
     local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
     if not zone then return {} end
+    local allObjs = {}
     local faceUp = {}
     for _, obj in ipairs(zone.getObjects()) do
-        if obj.type == "Card" and not obj.is_face_down then
-            local pos = obj.getPosition()
-            table.insert(faceUp, {obj = obj, x = pos.x, name = obj.getName()})
+        if obj.type == "Card" then
+            table.insert(allObjs, obj)
+            if not obj.is_face_down then
+                local pos = obj.getPosition()
+                table.insert(faceUp, {obj = obj, x = pos.x, name = obj.getName()})
+            end
         end
     end
-    -- Only keep cards not covered by any other face-up card
+    -- Keep only face-up cards not covered by any card (face-up or face-down)
     local cards = {}
     for _, card in ipairs(faceUp) do
         local covered = false
-        for _, other in ipairs(faceUp) do
-            if other.obj ~= card.obj and cardCoversOther(other.obj, card.obj) then
+        for _, other in ipairs(allObjs) do
+            if other ~= card.obj and cardCoversOther(other, card.obj) then
                 covered = true
                 break
             end
