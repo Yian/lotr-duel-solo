@@ -287,6 +287,7 @@ function setSoloMode(args)
     game.botSide = args.botSide or "Red"
 end
 
+
 function startBotTurn()
     local side = game.botSide == "Red" and "Sauron" or "Fellowship"
     broadcastToAll("[Bot] " .. side .. "'s turn — bot is deciding...", {r=0.8, g=0.6, b=0.1})

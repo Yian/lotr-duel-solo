@@ -44,6 +44,7 @@ local localization = {
         PROMO_TILES = "Promo Tiles",
         EXPANSIONS = "Expansions",
         GAME_MODE = "Game Mode",
+        CHARACTER = "Choose Character",
         ALLIES = "Allies",
         CONFIRM = "Confirm",
         START_GAME = "Start Chapter I",
