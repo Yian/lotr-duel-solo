@@ -20,7 +20,13 @@
       "Read(//c/Users/Yiannis/AppData/Roaming/Code/logs/20260614T150037/window1/exthost/**)",
       "Bash(git init *)",
       "Bash(git add *)",
-      "Bash(git commit *)"
+      "Bash(git commit *)",
+      "Bash(python -c \"import json; d=json.load\\(open\\('Coins.6f7684.data.json'\\)\\); print\\('Red coins pos:', d.get\\('Transform', d.get\\('transform'\\)\\)\\)\")",
+      "Bash(powershell -Command \"Get-Content 'Coins.6f7684.data.json' | Select-String -Pattern 'posX|posY|posZ|Transform' | Select-Object -First 10\")",
+      "Bash(powershell -Command \"Get-Content 'Coins.292fbe.data.json' | Select-String -Pattern 'posX|posY|posZ' | Select-Object -First 5\")",
+      "Bash(python3 -c ' *)",
+      "Bash(powershell -Command \"Get-Content 'c:\\\\projects\\\\TTS\\\\.tts\\\\objects\\\\Flex Table Control.bd69bd.data.json' | ConvertFrom-Json | Get-Member -MemberType NoteProperty | Select -ExpandProperty Name\")",
+      "PowerShell(Get-ChildItem \"c:\\\\projects\\\\TTS\" -Force | Where-Object { $_.Name -match 'task|build|make|npm|package|bundle' -or $_.Name -eq '.vscode' } | Select-Object Name, FullName)"
     ]
   }
 }

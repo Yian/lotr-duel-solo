@@ -58,6 +58,7 @@ local stats = require("stats")
 local loc = require("localization")
 
 local allies = require("allies")
+local bot = require("bot")
 
 local GAME_MENU = "3d0ee5"
 
@@ -84,6 +85,7 @@ game = {
     allies = false,
     solo = false,
     botSide = "Red",
+    botCharacter = "Witch-King",
     winner = "",
     condition = "",
     startTime = nil,
@@ -103,6 +105,10 @@ function onSave()
         grond = game.grond,
         startTime = game.startTime,
         sfx = game.sfx,
+        solo = game.solo,
+        botSide = game.botSide,
+        botCharacter = game.botCharacter,
+        botState = bot.getState(),
         playerData = {}
     }
     for _, player in pairs(players) do
@@ -156,6 +162,10 @@ function onLoad(save)
         game.grond = data.grond
         game.sfx = data.sfx
         game.startTime = data.startTime
+        game.solo = data.solo or false
+        game.botSide = data.botSide or "Red"
+        game.botCharacter = data.botCharacter or "Witch-King"
+        bot.restoreState(data.botState)
 
         for _, player in pairs(players) do
 			local side = player.name
@@ -206,6 +216,16 @@ function setupNewGame()
 
     alliances.deal()
     wait(0.1)
+
+    if game.solo then
+        wait(0.3)
+        spawnSoloComponents()
+    end
+end
+
+--- Spawns the solo bot's Decision deck (12 encoded cards) in their player area
+function spawnSoloComponents()
+    bot.spawnDeck(game.botSide)
 end
 
 --- Coroutine that starts a new chapter, handling setup and initialization
@@ -281,16 +301,15 @@ local function endGame(winner, state)
     menu.call("showStats")
 end
 
---- Handles end turn button click, processes turn end logic
 function setSoloMode(args)
-    game.solo = args.solo or false
-    game.botSide = args.botSide or "Red"
+    game.solo         = args.enabled ~= false
+    game.botSide      = args.botSide      or game.botSide
+    game.botCharacter = args.character    or game.botCharacter
 end
 
-
 function startBotTurn()
-    local side = game.botSide == "Red" and "Sauron" or "Fellowship"
-    broadcastToAll("[Bot] " .. side .. "'s turn — bot is deciding...", {r=0.8, g=0.6, b=0.1})
+    if not game.solo or game.chapterCount < 1 then return end
+    bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
 end
 
 -- @param player table The player object who clicked the button
@@ -666,12 +685,59 @@ function isChapterEmpty()
 end
 
 function onChat(text)
-	if text == "!log" then
-		LOGGING = not LOGGING
-		Wait.time(function ()
+    if text == "!bot" then
+        if game.solo then
+            startBotTurn()
+        else
+            printToAll("Solo mode is not active.", colors["Red"])
+        end
+    elseif text == "!log" then
+        LOGGING = not LOGGING
+        Wait.time(function()
             printToAll("Logging is " .. (LOGGING == true and "[FFFFFF]ON[-]" or "[FFFFFF]OFF[-]"), colors["Silver"])
-		end, 0.1)
-	end
+        end, 0.1)
+    elseif text == "!solo" then
+        setSoloMode({enabled = not game.solo})
+        local status = game.solo and "ON" or "OFF"
+        broadcastToAll("Solo mode " .. status .. " | Bot: " .. (game.botSide == "Red" and "Sauron" or "Fellowship") .. " | Character: " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo sauron" then
+        setSoloMode({enabled = true, botSide = "Red"})
+        broadcastToAll("Solo: bot plays Sauron as " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo fellowship" then
+        setSoloMode({enabled = true, botSide = "Yellow"})
+        broadcastToAll("Solo: bot plays Fellowship as " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo off" then
+        setSoloMode({enabled = false})
+        broadcastToAll("Solo mode OFF.", colors["Silver"])
+    elseif text == "!solo status" then
+        local status = game.solo and "ON" or "OFF"
+        broadcastToAll("Solo " .. status .. " | Bot: " .. (game.botSide == "Red" and "Sauron" or "Fellowship") .. " | Character: " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo help" then
+        broadcastToAll("Commands: !bot | !solo | !solo sauron | !solo fellowship | !solo off | !solo status | !solo <character>", colors["Silver"])
+        broadcastToAll("Characters: witch-king | galadriel | tom-bombadil | saruman | elrond | smaug | sauron | gandalf | eowyns-stew", colors["Silver"])
+    else
+        local charCmd = text:match("^!solo (.+)$")
+        if charCmd then
+            local nameMap = {
+                ["witch-king"]   = "Witch-King",
+                ["galadriel"]    = "Galadriel",
+                ["tom-bombadil"] = "Tom Bombadil",
+                ["saruman"]      = "Saruman",
+                ["elrond"]       = "Elrond",
+                ["smaug"]        = "Smaug",
+                ["sauron"]       = "Sauron",
+                ["gandalf"]      = "Gandalf",
+                ["eowyns-stew"]  = "Eowyn's Stew",
+            }
+            local charName = nameMap[charCmd:lower()]
+            if charName and bot.getCharacters()[charName] then
+                setSoloMode({character = charName})
+                broadcastToAll("Solo character set to: " .. charName, colors["Purple"])
+            else
+                broadcastToAll("Unknown character '" .. charCmd .. "'. Type !solo help for a list.", colors["Red"])
+            end
+        end
+    end
 end
 
 function assignPlayerColor(player)

@@ -102,6 +102,7 @@ local stats = require("stats")
 local loc = require("localization")
 
 local allies = require("allies")
+local bot = require("bot")
 
 local GAME_MENU = "3d0ee5"
 
@@ -128,6 +129,7 @@ game = {
     allies = false,
     solo = false,
     botSide = "Red",
+    botCharacter = "Witch-King",
     winner = "",
     condition = "",
     startTime = nil,
@@ -147,6 +149,10 @@ function onSave()
         grond = game.grond,
         startTime = game.startTime,
         sfx = game.sfx,
+        solo = game.solo,
+        botSide = game.botSide,
+        botCharacter = game.botCharacter,
+        botState = bot.getState(),
         playerData = {}
     }
     for _, player in pairs(players) do
@@ -200,6 +206,10 @@ function onLoad(save)
         game.grond = data.grond
         game.sfx = data.sfx
         game.startTime = data.startTime
+        game.solo = data.solo or false
+        game.botSide = data.botSide or "Red"
+        game.botCharacter = data.botCharacter or "Witch-King"
+        bot.restoreState(data.botState)
 
         for _, player in pairs(players) do
 			local side = player.name
@@ -250,6 +260,16 @@ function setupNewGame()
 
     alliances.deal()
     wait(0.1)
+
+    if game.solo then
+        wait(0.3)
+        spawnSoloComponents()
+    end
+end
+
+--- Spawns the solo bot's Decision deck (12 encoded cards) in their player area
+function spawnSoloComponents()
+    bot.spawnDeck(game.botSide)
 end
 
 --- Coroutine that starts a new chapter, handling setup and initialization
@@ -325,15 +345,15 @@ local function endGame(winner, state)
     menu.call("showStats")
 end
 
---- Handles end turn button click, processes turn end logic
 function setSoloMode(args)
-    game.solo = args.solo or false
-    game.botSide = args.botSide or "Red"
+    game.solo         = args.enabled ~= false
+    game.botSide      = args.botSide      or game.botSide
+    game.botCharacter = args.character    or game.botCharacter
 end
 
 function startBotTurn()
-    local side = game.botSide == "Red" and "Sauron" or "Fellowship"
-    broadcastToAll("[Bot] " .. side .. "'s turn — bot is deciding...", {r=0.8, g=0.6, b=0.1})
+    if not game.solo or game.chapterCount < 1 then return end
+    bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
 end
 
 -- @param player table The player object who clicked the button
@@ -709,12 +729,59 @@ function isChapterEmpty()
 end
 
 function onChat(text)
-	if text == "!log" then
-		LOGGING = not LOGGING
-		Wait.time(function ()
+    if text == "!bot" then
+        if game.solo then
+            startBotTurn()
+        else
+            printToAll("Solo mode is not active.", colors["Red"])
+        end
+    elseif text == "!log" then
+        LOGGING = not LOGGING
+        Wait.time(function()
             printToAll("Logging is " .. (LOGGING == true and "[FFFFFF]ON[-]" or "[FFFFFF]OFF[-]"), colors["Silver"])
-		end, 0.1)
-	end
+        end, 0.1)
+    elseif text == "!solo" then
+        setSoloMode({enabled = not game.solo})
+        local status = game.solo and "ON" or "OFF"
+        broadcastToAll("Solo mode " .. status .. " | Bot: " .. (game.botSide == "Red" and "Sauron" or "Fellowship") .. " | Character: " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo sauron" then
+        setSoloMode({enabled = true, botSide = "Red"})
+        broadcastToAll("Solo: bot plays Sauron as " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo fellowship" then
+        setSoloMode({enabled = true, botSide = "Yellow"})
+        broadcastToAll("Solo: bot plays Fellowship as " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo off" then
+        setSoloMode({enabled = false})
+        broadcastToAll("Solo mode OFF.", colors["Silver"])
+    elseif text == "!solo status" then
+        local status = game.solo and "ON" or "OFF"
+        broadcastToAll("Solo " .. status .. " | Bot: " .. (game.botSide == "Red" and "Sauron" or "Fellowship") .. " | Character: " .. game.botCharacter, colors["Purple"])
+    elseif text == "!solo help" then
+        broadcastToAll("Commands: !bot | !solo | !solo sauron | !solo fellowship | !solo off | !solo status | !solo <character>", colors["Silver"])
+        broadcastToAll("Characters: witch-king | galadriel | tom-bombadil | saruman | elrond | smaug | sauron | gandalf | eowyns-stew", colors["Silver"])
+    else
+        local charCmd = text:match("^!solo (.+)$")
+        if charCmd then
+            local nameMap = {
+                ["witch-king"]   = "Witch-King",
+                ["galadriel"]    = "Galadriel",
+                ["tom-bombadil"] = "Tom Bombadil",
+                ["saruman"]      = "Saruman",
+                ["elrond"]       = "Elrond",
+                ["smaug"]        = "Smaug",
+                ["sauron"]       = "Sauron",
+                ["gandalf"]      = "Gandalf",
+                ["eowyns-stew"]  = "Eowyn's Stew",
+            }
+            local charName = nameMap[charCmd:lower()]
+            if charName and bot.getCharacters()[charName] then
+                setSoloMode({character = charName})
+                broadcastToAll("Solo character set to: " .. charName, colors["Purple"])
+            else
+                broadcastToAll("Unknown character '" .. charCmd .. "'. Type !solo help for a list.", colors["Red"])
+            end
+        end
+    end
 end
 
 function assignPlayerColor(player)
@@ -894,206 +961,935 @@ end
 
 
 end)
-__bundle_register("allies", function(require, _LOADED, __bundle_register, __bundle_modules)
-local allies = {}
+__bundle_register("bot", function(require, _LOADED, __bundle_register, __bundle_modules)
+-- Solo bot logic (Solo Variant 1.3 by Tommaso_Martinoli)
+-- Physical: moves the selected chapter card automatically. Unit/quest/coin effects announced in chat.
 
-local ALLIES_GUIDS = {
-    ["Fellowship"] = "997d96",
-    ["Sauron"] = "4a74d5",
+local bot = {}
+local players = require("players")
+
+-- ================================================================
+-- DATA
+-- ================================================================
+
+local SOLO_CHARACTERS = {
+    ["Witch-King"]   = { power = "unit",      repeatSym = "ring", preferred = {"Red"} },
+    ["Galadriel"]    = { power = "unit",      repeatSym = "ring", preferred = {"Red"} },
+    ["Tom Bombadil"] = { power = "coins3",    repeatSym = nil,    preferred = {} },
+    ["Saruman"]      = { power = "move2",     repeatSym = "ring", preferred = {"Green"} },
+    ["Elrond"]       = { power = "move2",     repeatSym = "ring", preferred = {"Green"} },
+    ["Smaug"]        = { power = "coins",     repeatSym = nil,    preferred = {"Yellow"} },
+    ["Sauron"]       = { power = "unit",      repeatSym = "ring", preferred = {"Blue"} },
+    ["Gandalf"]      = { power = "unit",      repeatSym = "ring", preferred = {"Blue"} },
+    ["Eowyn's Stew"] = { power = "unitcoins", repeatSym = "ring", preferred = {"Blue"} },
 }
-local ZONES_GUIDS = {"964d61", "1abe3e"}
 
-local GAME_BOX_GUID = "85406c"
-local RULES_GUID = "11d900"
-local POWER_TOKEN_GUID = "7eaeec"
-
-local TOKEN_LAYOUT_X = 4.54
-local TOKEN_LAYOUT_Y = 1.86
-local TOKEN_LAYOUT_Z = {-9.35, -9.35, -15.48}
-
-local PLAYER_TOKEN_POS = {16.82, 1.75, -23.60}
-
-local ALLY_SLOT_ALPHA = {
-    ["Fellowship"] = 0.2,
-    ["Sauron"] = 0.43
+-- 12 Decision cards from PDF page 11.
+-- dir "LR" = evaluate chapter cards left→right, "RL" = right→left.
+-- priority = ordered list of preferred colors; "Preferred" = character's own preferred color(s).
+-- repeat_ = symbol that triggers a repeat turn if it matches the character's repeatSym.
+local DECISION_CARDS = {
+    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"},     repeat_ = "ring" },
+    { dir = "RL", priority = {"Red",       "BlueRed", "Preferred"}, repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed",   "Green",   "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Red",     "BlueRed"},   repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed",   "Green",   "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Red",     "BlueRed"},   repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed",   "Red",     "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Green",   "BlueRed"},   repeat_ = "ring" },
+    { dir = "LR", priority = {"Green",     "Red",     "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Green",   "Red"},        repeat_ = "ring" },
+    { dir = "LR", priority = {"Green",     "Red",     "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"Preferred", "Green",   "Red"},        repeat_ = "ring" },
 }
-function allies.getDeck(side)
-    local deck = getObjectFromGUID(ALLIES_GUIDS[side])
-    if not deck then
-        local colors = require("colors")
-        broadcastToAll(side .. " Ally deck not found", colors["Red"])
-        return
-    end
-    return deck
+
+local LANDMARK_SLOT_GUIDS = {"cccc28", "16ed95", "25ca85"}
+local LANDMARK_BASE_COST  = {7, 5, 2}
+
+local REGION_ZONE_GUIDS = {"e80bf4", "449256", "80d93f", "9e8841", "c78a97", "99fa90", "33798b"}
+local REGION_NAMES = {
+    ["e80bf4"] = "Arnor",      ["449256"] = "Gondor",    ["80d93f"] = "Rohan",
+    ["9e8841"] = "Lindon",     ["c78a97"] = "Rhovanion", ["99fa90"] = "Enedwaith",
+    ["33798b"] = "Mordor",
+}
+
+local CHAPTER_ZONE_GUID = "6f7947"
+
+-- ================================================================
+-- STATE
+-- ================================================================
+
+local soloDeck    = {}   -- indices into DECISION_CARDS, face-down stack
+local soloDiscard = {}   -- indices that have been played
+local physCards   = {}   -- cardIndex (1-12) → TTS object reference
+
+-- ================================================================
+-- INTERNAL HELPERS
+-- ================================================================
+
+local function msg(text)
+    broadcastToAll("[BOT] " .. text, {r = 0.7, g = 0.5, b = 1.0})
 end
 
+local function deckShuffle(t)
+    for i = #t, 2, -1 do
+        local j = math.random(i)
+        t[i], t[j] = t[j], t[i]
+    end
+end
 
-function allies.shuffle()
-    for team, _ in pairs(ALLIES_GUIDS) do
-        local deck = allies.getDeck(team)
-        if deck then
-            deck.shuffle()
+-- ================================================================
+-- PHYSICAL DECK MANAGEMENT
+-- ================================================================
+
+local function initDeckOrder()
+    soloDeck = {}
+    soloDiscard = {}
+    for i = 1, #DECISION_CARDS do soloDeck[i] = i end
+    deckShuffle(soloDeck)
+end
+
+-- Flips a single physical card; safe even if the reference is stale.
+local function flipPhysCard(idx)
+    local obj = physCards[idx]
+    if obj and not obj.isDestroyed() then
+        obj.flip()
+    end
+end
+
+-- Draw the next decision card: advances Lua deck, flips physical card.
+-- If deck empty, reshuffles discard and flips all face-up cards back down first.
+local function drawCard()
+    if #soloDeck == 0 then
+        if #soloDiscard == 0 then return nil, nil end
+        msg("Decision deck empty — reshuffling.")
+        -- Flip all played physical cards back face-down
+        for _, idx in ipairs(soloDiscard) do
+            local obj = physCards[idx]
+            if obj and not obj.isDestroyed() and not obj.is_face_down then
+                obj.flip()
+            end
+        end
+        soloDeck    = soloDiscard
+        soloDiscard = {}
+        deckShuffle(soloDeck)
+    end
+
+    local idx = table.remove(soloDeck, 1)
+    table.insert(soloDiscard, idx)
+    flipPhysCard(idx)
+    return DECISION_CARDS[idx], idx
+end
+
+-- ================================================================
+-- CHAPTER CARD SELECTION
+-- ================================================================
+
+local function getChapterCards()
+    local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
+    if not zone then return {} end
+    local cards = {}
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" then
+            local pos = obj.getPosition()
+            table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
         end
     end
+    table.sort(cards, function(a, b) return a.x < b.x end)
+    return cards
 end
 
-function allies.dealPowerTokens()
-    local token = getObjectFromGUID(POWER_TOKEN_GUID)
-    if not token then
-        local colors = require("colors")
-        broadcastToAll("Power token(s) not found", colors["Red"])
-        return
-    end
-
-    for i = 1, 2 do
-        token.takeObject({
-            position = {(i == 1) and -PLAYER_TOKEN_POS[1] or PLAYER_TOKEN_POS[1], PLAYER_TOKEN_POS[2], PLAYER_TOKEN_POS[3]},
-            smooth = true,
-        })
-    end
-end
-
-function allies.setupPowerTokens(chapter_num)
-    local token = getObjectFromGUID(POWER_TOKEN_GUID)
-    if not token then
-        local colors = require("colors")
-        broadcastToAll("Power token(s) not found", colors["Red"])
-        return
-    end
-
-    for i = 1, 2 do
-        token.takeObject({
-            position = {(i == 1) and -TOKEN_LAYOUT_X or TOKEN_LAYOUT_X, TOKEN_LAYOUT_Y, TOKEN_LAYOUT_Z[chapter_num]},
-            smooth = true,
-        })
+local function cardMatchesPriority(obj, priorityColor, preferred)
+    if priorityColor == "Preferred" then
+        for _, pc in ipairs(preferred) do
+            if obj.hasTag(pc) then return true end
+        end
+        return false
+    elseif priorityColor == "BlueRed" then
+        return obj.hasTag("Blue") or obj.hasTag("Red")
+    else
+        return obj.hasTag(priorityColor)
     end
 end
 
-function allies.showExpansion()
-    for _, guid in ipairs(ZONES_GUIDS) do
-        for _, obj in ipairs(getObjectFromGUID(guid).getObjects()) do
-            if obj.type == "Tile" then
-                obj.setColorTint({r = 1, g = 1, b = 1, a = ALLY_SLOT_ALPHA[obj.getGMNotes()]})
+local function findBotCard(decision, charData)
+    local cards = getChapterCards()
+    if #cards == 0 then return nil end
+
+    local ordered = {}
+    if decision.dir == "LR" then
+        for i = 1, #cards do ordered[i] = cards[i] end
+    else
+        for i = #cards, 1, -1 do table.insert(ordered, cards[i]) end
+    end
+
+    local side = decision.dir == "LR" and "LEFT" or "RIGHT"
+    local ordinals = {"1st", "2nd", "3rd"}
+
+    for _, priorityColor in ipairs(decision.priority) do
+        for pos, entry in ipairs(ordered) do
+            if cardMatchesPriority(entry.obj, priorityColor, charData.preferred) then
+                local ordinal  = ordinals[pos] or (pos .. "th")
+                local label    = priorityColor == "Preferred"
+                    and table.concat(charData.preferred, "/") .. " (preferred)"
+                    or priorityColor
+                local nameHint = entry.name ~= "" and (" (" .. entry.name .. ")") or ""
+                return { desc = label .. " — " .. ordinal .. " from " .. side .. nameHint, colorHint = priorityColor, obj = entry.obj }
             end
         end
     end
+
+    -- Fallback: first card in scan direction, any color
+    local first    = ordered[1]
+    local nameHint = first and first.name ~= "" and (" (" .. first.name .. ")") or ""
+    return { desc = "any card — 1st from " .. side .. nameHint .. " (no priority match)", colorHint = nil, obj = first and first.obj }
 end
 
-function allies.removeExpansion()
-    local sheets = getObjectsWithTag("Allies Sheet")
-    for _, sheet in ipairs(sheets) do
-        sheet.destruct()
+local CARD_COLOUR_TAGS = {"Red", "Blue", "Green", "Yellow", "Skill"}
+
+local function getCardZoneKey(obj)
+    for _, colour in ipairs(CARD_COLOUR_TAGS) do
+        if obj.hasTag(colour) then return colour end
     end
+    return "Skill"  -- default grey cards to skill zone
+end
 
-    local gamebox = getObjectFromGUID(GAME_BOX_GUID)
-    if not gamebox then return end
+local function placeCardInBotZone(obj, botSide)
+    local zoneKey  = getCardZoneKey(obj)
+    local zoneGuid = players[botSide].playZones[zoneKey]
+    local zone     = getObjectFromGUID(zoneGuid)
+    if not zone then
+        msg("Could not find " .. zoneKey .. " zone for bot.")
+        return
+    end
+    local pos = zone.getPosition()
+    obj.setPositionSmooth({pos.x, pos.y + 0.5, pos.z}, false, false)
+    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone.")
+end
 
-    local rules = getObjectFromGUID(RULES_GUID)
-    if rules then rules.setLock(false) gamebox.putObject(rules) end
+-- ================================================================
+-- REGION ANALYSIS (for unit placement advice)
+-- ================================================================
 
-    local cards = getObjectsWithTag("Ally Card")
-    for _, obj in ipairs(cards) do
-        if obj.type == "Deck" then
-            gamebox.putObject(obj)
+local function getRegionData(botSide)
+    local result = {}
+    for _, guid in ipairs(REGION_ZONE_GUIDS) do
+        local zone = getObjectFromGUID(guid)
+        if zone then
+            local botU, playerU, botFort, playerFort = 0, 0, false, false
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.hasTag("Unit") then
+                    if obj.hasTag(botSide) then botU = botU + 1 else playerU = playerU + 1 end
+                elseif obj.hasTag("Fortress") then
+                    if obj.hasTag(botSide) then botFort = true else playerFort = true end
+                end
+            end
+            table.insert(result, {
+                name = REGION_NAMES[guid],
+                botU = botU, playerU = playerU,
+                botFort = botFort, playerFort = playerFort,
+            })
         end
     end
-    local tokens = getObjectsWithTag("Power Token")
-    for _, obj in ipairs(tokens) do
-        gamebox.putObject(obj)
+    return result
+end
+
+local function advisePlacement(botSide, numUnits)
+    local regions  = getRegionData(botSide)
+    local botCount = 0
+    for _, r in ipairs(regions) do
+        if r.botU > 0 or r.botFort then botCount = botCount + 1 end
+    end
+
+    -- Priority 1: 7th region → Conquer Victory
+    if botCount == 6 then
+        for _, r in ipairs(regions) do
+            if r.botU == 0 and not r.botFort then
+                msg("  ↳ " .. r.name .. " → CONQUER VICTORY! (" .. numUnits .. " unit(s))")
+                return
+            end
+        end
+    end
+    -- Priority 2: no bot presence at all
+    for _, r in ipairs(regions) do
+        if r.botU == 0 and not r.botFort then
+            msg("  ↳ " .. r.name .. " (no bot presence, " .. numUnits .. " unit(s))")
+            return
+        end
+    end
+    -- Priority 3: contest player, no player fortress
+    for _, r in ipairs(regions) do
+        if r.playerU > 0 and r.playerU <= numUnits and not r.playerFort then
+            msg("  ↳ " .. r.name .. " (contest — player has no fortress, " .. numUnits .. " unit(s))")
+            return
+        end
+    end
+    -- Priority 4: contest player, with player fortress
+    for _, r in ipairs(regions) do
+        if r.playerU > 0 and r.playerU <= numUnits then
+            msg("  ↳ " .. r.name .. " (contest — player has fortress, " .. numUnits .. " unit(s))")
+            return
+        end
+    end
+    -- Priority 5: roll die
+    local roll = math.random(#regions)
+    msg("  ↳ No clear target — roll die → " .. regions[roll].name .. " (" .. numUnits .. " unit(s))")
+end
+
+-- ================================================================
+-- LANDMARK CHECK
+-- ================================================================
+
+local function getAvailableLandmarks()
+    local available = {}
+    for _, guid in ipairs(LANDMARK_SLOT_GUIDS) do
+        local zone = getObjectFromGUID(guid)
+        if zone then
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.type == "Tile" or obj.type == "Card" then
+                    table.insert(available, obj.getName())
+                end
+            end
+        end
+    end
+    return available
+end
+
+-- ================================================================
+-- CARD EFFECT ANNOUNCEMENTS
+-- ================================================================
+
+local function announceCardEffect(card, botSide)
+    local hint = card.colorHint
+    if hint == "Red" then
+        msg("RED card → place all available units:")
+        advisePlacement(botSide, 2)
+    elseif hint == "BlueRed" then
+        msg("BLUE or RED card → advance Quest track. Resolve any track bonuses.")
+        msg("  If BLUE: advance Nazgûl or Frodo+Sam. If RED: place all available units:")
+        advisePlacement(botSide, 2)
+    elseif hint == "Blue" then
+        msg("BLUE card → advance Quest track (Nazgûl or Frodo+Sam). Resolve bonuses.")
+    elseif hint == "Green" then
+        msg("GREEN card → bot takes a Race token.")
+        msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
+        msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+    elseif hint == "Yellow" then
+        msg("YELLOW card → bot collects coins. Bot NEVER discards a card for coins.")
+    elseif hint == "Preferred" then
+        msg("PREFERRED card — resolve per its actual color (see above rules).")
+    else
+        msg("Play: " .. card.desc .. " — resolve its effect.")
     end
 end
 
-return allies
+local function announcePower(charData, botSide)
+    local p = charData.power
+    if p == "unit" then
+        msg("Character power: place 1 unit:")
+        advisePlacement(botSide, 1)
+    elseif p == "move2" then
+        msg("Character power: 2 Purple-card movements (follow Purple priorities).")
+    elseif p == "coins3" then
+        msg("Character power: gain 3 coins from supply.")
+    elseif p == "coins" then
+        msg("Character power: gain coins equal to card value.")
+    elseif p == "unitcoins" then
+        msg("Character power: place 1 unit + gain 3 coins.")
+        advisePlacement(botSide, 1)
+    end
+end
+
+-- ================================================================
+-- PUBLIC API
+-- ================================================================
+
+-- Returns the raw DECISION_CARDS table (used by spawnSoloComponents).
+function bot.getDecisionCards()
+    return DECISION_CARDS
+end
+
+-- Returns a name→data map for character lookup (used by chat commands for validation).
+function bot.getCharacters()
+    return SOLO_CHARACTERS
+end
+
+-- Spawn 12 decision cards face-down in the bot's skill zone.
+-- Must be called from within a coroutine (uses the global wait()).
+function bot.spawnDeck(botSide)
+    local botData  = players[botSide]
+    local skillZone = getObjectFromGUID(botData.playZones["Skill"])
+    if not skillZone then
+        print("Bot: skill zone not found for " .. botSide)
+        return
+    end
+
+    initDeckOrder()
+    physCards = {}
+
+    local pos = skillZone.getPosition()
+
+    for stackPos, cardIdx in ipairs(soloDeck) do
+        local cardData = DECISION_CARDS[cardIdx]
+        local card = spawnObject({
+            type     = "Notecard",
+            position = {pos.x, pos.y + 0.5 + stackPos * 0.12, pos.z},
+            rotation = {0, 0, 180},  -- face-down
+        })
+        card.setGMNotes(JSON.encode(cardData))
+        card.setName("Decision " .. cardIdx)
+        card.setColorTint({0.35, 0.15, 0.65})
+        card.addTag("DecisionCard")
+        physCards[cardIdx] = card
+        wait(0.1)
+    end
+end
+
+-- Full bot turn. Call from startBotTurn() in Global.lua.
+function bot.takeTurn(botSide, character, chapterCount)
+    local charData = SOLO_CHARACTERS[character]
+    if not charData then
+        msg("Unknown character '" .. tostring(character) .. "'. Type !solo <name> to set one.")
+        return
+    end
+
+    local sideName = botSide == "Red" and "Sauron" or "Fellowship"
+    msg("====== BOT TURN (" .. character .. " / " .. sideName .. ") ======")
+
+    -- Step 1: Landmark purchase check
+    local botPlayer  = players[botSide]
+    local botCoins   = players.getCoinCount(botPlayer)
+    local botRegions = players.getRegionsCount(botPlayer)
+    local baseCost   = LANDMARK_BASE_COST[chapterCount] or 2
+    local cost       = baseCost + botRegions
+    local available  = getAvailableLandmarks()
+
+    msg("Coins: " .. botCoins
+        .. " | Landmark cost: " .. cost
+        .. " (" .. baseCost .. " base + " .. botRegions .. " fortresses)"
+        .. " | Available tiles: " .. #available)
+
+    if botCoins >= cost and #available > 0 then
+        if botRegions == 6 then
+            msg("LANDMARK: Buy the tile that places a fortress in the 7th region → CONQUER VICTORY. Cost: " .. cost .. " coins.")
+        else
+            local roll = math.random(6)
+            local pick = math.min(roll, #available)
+            msg("LANDMARK: Roll d6 = " .. roll .. " → tile #" .. pick .. " (" .. (available[pick] or "?") .. "). Cost: " .. cost .. " coins.")
+        end
+        msg("====== BOT TURN END — your turn ======")
+        return
+    end
+
+    -- Step 2: Draw Decision card (flips physical card)
+    local decision, cardIdx = drawCard()
+    if not decision then
+        msg("No Decision cards available. Bot passes.")
+        msg("====== BOT TURN END — your turn ======")
+        return
+    end
+    msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
+
+    -- Step 3: Pick chapter card
+    local card = findBotCard(decision, charData)
+    if not card then
+        msg("No chapter cards in play. Bot passes.")
+        msg("====== BOT TURN END — your turn ======")
+        return
+    end
+    msg("PLAY: " .. card.desc)
+
+    -- Physically move the chapter card into the bot's matching colour zone
+    if card.obj then
+        placeCardInBotZone(card.obj, botSide)
+    end
+
+    -- Step 4: Announce card effect
+    announceCardEffect(card, botSide)
+
+    -- Step 5: Announce character power
+    announcePower(charData, botSide)
+
+    -- Step 6: Repeat turn check (announce only — type !bot to trigger the next turn)
+    if charData.repeatSym and decision.repeat_ == charData.repeatSym then
+        msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
+        return
+    end
+
+    msg("====== BOT TURN END — your turn ======")
+end
+
+-- Serialise state for onSave().
+function bot.getState()
+    local guids = {}
+    for idx, obj in pairs(physCards) do
+        if obj and not obj.isDestroyed() then
+            guids[tostring(idx)] = obj.getGUID()
+        end
+    end
+    return {
+        guids    = guids,
+        deck     = soloDeck,
+        discard  = soloDiscard,
+    }
+end
+
+-- Restore state in onLoad().
+function bot.restoreState(saved)
+    if not saved then return end
+    physCards   = {}
+    soloDeck    = saved.deck    or {}
+    soloDiscard = saved.discard or {}
+    if saved.guids then
+        for idx, guid in pairs(saved.guids) do
+            local obj = getObjectFromGUID(guid)
+            if obj then physCards[tonumber(idx)] = obj end
+        end
+    end
+end
+
+return bot
+
 end)
-__bundle_register("colors", function(require, _LOADED, __bundle_register, __bundle_modules)
---- Color definitions for the game including UI colors, card colors, region colors, landmarks, and skills
--- This table contains all the color constants used throughout the game for consistency
-colors = {
-    ["Yellow"] = Color.new(1, 206 /255, 0),
-    ["Red"] = Color.new(1, 49 /255, 49 /255),
-    ["Light Red"] = Color.new(1, 71 /255, 77 /255),
-    ["Blue"] = Color.new(94 /255, 128 /255, 242 /255),
-    ["Green"] = Color.new(80 /255, 200 /255, 120 /255),
-    ["Light Green"] = Color.new(128 /255, 237 /255, 128 /255),
-    ["Purple"] = Color.new(206 /255, 128 /255, 1),
-    ["Pink"] = Color.new(1, 105 /255, 180 /255),
-    ["Golden"] = Color.new(255 /255, 179 /255, 39 /255),
-    ["Silver"] = Color.new(220 /255, 220 /255, 220 /255),
-    ["Gray"] = Color.new(160 /255, 160 /255, 160 /255),
-    ["Brown"] = Color.new(101 /255, 67 /255, 33 /255),
-    ["Black"] = "Black",
-    cards = {
-        ["Skill"] = "DCDCDC", --"DBD6CE",
-        ["Red"] = "F44B42",
-        ["Blue"] = "598FE0",
-        ["Yellow"] = "FFCE00",
-        ["Green"] = "79CE58", --"77CC5F",
-        ["Landmark"] = "EAE5DC",
-        ["Allies"] = "72A0EA",
+__bundle_register("players", function(require, _LOADED, __bundle_register, __bundle_modules)
+local players = {
+    ["Yellow"] = {
+        name = "Fellowship",
+        score = 0,
+        regions = {
+            ["Enedwaith"] = false,
+            ["Gondor"] = false,
+            ["Rohan"] = false,
+            ["Lindon"] = false,
+            ["Rhovanion"] = false,
+            ["Arnor"] = true,
+            ["Mordor"] = false
+        },
+        landmarks = {
+            ["Barad-Dûr"] = false,
+            ["Helm’s Deep"] = false,
+            ["Isengard"] = false,
+            ["Bree"] = false,
+            ["Erebor"] = false,
+            ["Minas Tirith"] = false,
+            ["Grey Havens"] = false,
+            ["The Shire"] = false,
+            ["Grond"] = false
+        },
+        alliances = {
+            ["Dwarves"] = false,
+            ["Elves"] = false,
+            ["Hobbits"] = false,
+            ["Humans"] = false,
+            ["Ents"] = false,
+            ["Wizards"] = false,
+            ["Eagles"] = false
+        },
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        movesLeft = 0,
+        newRegion = "",
+        skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
+        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
+        coinBag = "292fbe",
+        tracker = {guid = "e96f15", posX = "-5.56", offset = 0.837},
+        fontColor = "Yellow"
+
     },
-    regions = {
-        ["Lindon"] = "5FAAB2",
-        ["Arnor"] = "444444",
-        ["Rhovanion"] = "6CAC59",
-        ["Rohan"] = "376628",
-        ["Gondor"] = "32509B",
-        ["Enedwaith"] = "A92F3C",
-        ["Mordor"] = "B83526",
-    },
-    landmarks = {
-        ["Barad-Dûr"] = "DB4032",
-        ["Helm’s Deep"] = "6786D2",
-        ["Isengard"] = "5D6D7E",
-        ["Bree"] = "63D869",
-        ["Erebor"] = "3498DB",
-        ["Minas Tirith"] = "F39C12",
-        ["Grey Havens"] = "F1C40F",
-        ["The Shire"] = "27AE60",
-        ["Grond"] = "34495E"
-    },
-    skills = {
-        ["Ruse"] = "606060",
-        ["Strength"] = "26AEF2",
-        ["Courage"] = "E84022",
-        ["Knowledge"] = "00CE6A",
-        ["Leadership"] = "CC4BBA"
-    },
-    allies = {
-        ["Sauron"] = "EE1D23",
-        ["Fellowship"] = "FDE803"
+    ["Red"] = {
+        name = "Sauron",
+        score = 0,
+        scoreLock = 0,
+        regions = {
+            ["Enedwaith"] = false,
+            ["Gondor"] = false,
+            ["Rohan"] = false,
+            ["Lindon"] = false,
+            ["Rhovanion"] = false,
+            ["Arnor"] = false,
+            ["Mordor"] = true
+        },
+        alliances = {
+            ["Dwarves"] = false,
+            ["Elves"] = false,
+            ["Hobbits"] = false,
+            ["Humans"] = false,
+            ["Ents"] = false,
+            ["Wizards"] = false,
+            ["Eagles"] = false
+        },
+        landmarks = {
+            ["Barad-Dûr"] = false,
+            ["Helm’s Deep"] = false,
+            ["Isengard"] = false,
+            ["Bree"] = false,
+            ["Erebor"] = false,
+            ["Minas Tirith"] = false,
+            ["Grey Havens"] = false,
+            ["The Shire"] = false,
+            ["Grond"] = false
+        },
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        movesLeft = 0,
+        newRegion = "",
+        skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
+        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
+        coinBag = "6f7684",
+        tracker = {guid = "cec60a", posX = "-11.48", offset = 0.83},
+        fontColor = "Black"
     }
 }
 
--- Function to get a color by name
-function colors.getColor(name)
-    return colors[name]
+local alliances = require("alliances")
+local sounds = require("sounds")
+local ui = require("ui")
+local loc = require("localization")
+
+local colorList = {"Red", "Yellow"}
+local sides = {"Sauron", "Fellowship"}
+
+local questBonuses = {
+    [3] = "Coin",
+    [6] = "NewUnit",
+    [9] = "Turn",
+    [12] = "DestroyFortress"
+}
+
+local questLandmarks = {["Isengard"] = 1, ["Minas Tirith"] = 2}
+
+local ringStreak = 0
+local clickStreak = 0
+local totalCount = 0
+local streakTimer = nil
+
+local powerTokenGuid = ""
+
+local player = {}
+
+--- Starts a player's turn and updates UI accordingly
+-- @param color string The player color ("Red" or "Yellow")
+function player.turn(color)
+    local player_ = players[color]
+    player_.newRegion = ""
+
+    if not Turns.enable then
+        ui.showTurnUI(color)
+    else
+        print("Turn enabled, passing to -> " .. color)
+        Wait.time(function ()
+            ui.showTurnUI(table.concat(colorList, "|"))
+        end, 2)
+        Turns.turn_color = color
+    end
+
+    local name = loc.get("players", LANG)[player_.name]
+    broadcastToAll(string.format(loc.get("PLAYER_TURN", LANG), name), colors[player_.fontColor])
 end
 
--- Function to blend two colors
-function colors.blend(color1, color2, ratio)
-    local r = color1.r * (1 - ratio) + color2.r * ratio
-    local g = color1.g * (1 - ratio) + color2.g * ratio
-    local b = color1.b * (1 - ratio) + color2.b * ratio
-    return Color.new(r, g, b)
+--- Attempts to end a player's turn with validation checks
+-- @param color string The player color ("Red" or "Yellow")
+-- @return boolean Whether the turn was successfully ended
+function player.endTurn(color)
+    local player_ = players[color]
+
+    if player_.movesLeft > 0 and player_.score < 14 then
+        broadcastToColor(string.format(loc.get("QUEST_ALERT", LANG), player_.movesLeft), color, colors["Red"])
+        return false
+    end
+
+    sounds.play("End Turn")
+    ui.hideTurnUI(color)
+
+    local newRegion = player_.newRegion
+    if newRegion ~= "" and Global.getVar('LOGGING') then
+        local region = loc.get("regions", LANG)[newRegion]
+        if LANG == "ua" then region = region .. "i" end
+        broadcastToAll(string.format("[%s]" .. loc.get("BUILD_FORTRESS", LANG) .. "[-]", colors.regions[newRegion], loc.get("players", LANG)[player_.name], region), "White")
+    end
+    return true
 end
 
--- Function to lighten a color
-function colors.lighten(color, amount)
-    local r = math.min(color.r + amount, 1)
-    local g = math.min(color.g + amount, 1)
-    local b = math.min(color.b + amount, 1)
-    return Color.new(r, g, b)
+--- Adds one point to a player's score
+-- @param color string The player color ("Red" or "Yellow")
+function player.addScore(color)
+    local player_ = players[color]
+    local name = player_.name
+
+    if name == "Sauron" and player_.scoreLock > 0 then
+        local token = getObjectFromGUID(powerTokenGuid)
+        if not token then return end
+        if token.getQuantity() == -1 then
+            players["Red"].scoreLock = 0
+            token.destruct()
+        else
+            token.takeObject().destruct()
+        end
+        player_.movesLeft = math.max(0, player_.movesLeft - 1)
+        ui.updateQuestPanel({movesLeft = player_.movesLeft, lockLeft = player_.scoreLock, playerSide = name})
+        return
+    end
+
+    local oldScore = players[color].score
+    players[color].score = math.min(players[color].score + 1, 14)
+    if oldScore == players[color].score then return end
+
+    player.moveRingQuest(color)
 end
 
--- Function to darken a color
-function colors.darken(color, amount)
-    local r = math.max(color.r - amount, 0)
-    local g = math.max(color.g - amount, 0)
-    local b = math.max(color.b - amount, 0)
-    return Color.new(r, g, b)
+function player.removeScore(color)
+    local oldScore = players[color].score
+    players[color].score = math.max(players[color].score - 1, 0)
+    if oldScore == players[color].score then return end
+
+    player.moveRingQuest(color)
 end
 
-return colors
+function player.removeScoreLock()
+    local token = getObjectFromGUID("7eaeec")
+end
+
+function player.updateSauronScoreLock(amount, guid)
+    if guid then powerTokenGuid = guid end
+
+    local newValue = math.max(0, players["Red"].scoreLock + amount)
+    players["Red"].scoreLock = math.min(newValue, 14)
+    ui.updateQuestPanel({lockLeft = players["Red"].scoreLock, playerSide = players["Red"].name})
+    if amount > 0 then
+        printToAll(string.format(loc.get("SAURON_SCORE_LOCKED", LANG), colors.cards["Allies"], colors.allies["Sauron"], players["Red"].scoreLock))
+    end
+end
+
+function player.getNazgulPowerTokenGUID()
+    return powerTokenGuid
+end
+
+function player.moveRingQuest(color)
+    local player_ = players[color]
+    local name = player_.name
+    local tracker = player_.tracker
+    local obj = getObjectFromGUID(tracker.guid)
+
+    player_.movesLeft = math.max(0, player_.movesLeft - 1)
+
+    ui.updateQuestPanel({movesLeft = player_.movesLeft, playerSide = name})
+
+    if not obj then
+        log("Can't find tracker for " .. player_.name)
+        return
+    end
+
+    if obj.resting then tracker.posX = obj.getPosition()[1] ringStreak = 0 end
+
+    ringStreak = ringStreak + 1
+
+    if name == "Fellowship" then
+        local nazgul = getObjectFromGUID(players["Red"].tracker.guid)
+        if nazgul then
+            nazgul.jointTo()
+            obj.addAttachment(nazgul)
+            if powerTokenGuid ~= "" then
+                local token = getObjectFromGUID(powerTokenGuid)
+                if token then token.jointTo() obj.addAttachment(token) end
+            end
+        end
+    else
+        obj.jointTo()
+    end
+
+    --local sideCoef = (side == "left") and -1 or 1
+    local sideCoef = 1
+    local newPos = obj.getPosition()
+    newPos[1] = tracker.posX + (ringStreak * tracker.offset * sideCoef)
+    newPos[3] = newPos[3] - 0.004 * sideCoef
+    obj.setPositionSmooth(newPos, false, true)
+
+    if name == "Fellowship" then
+        Wait.condition(function()
+            obj.removeAttachments()
+            local nazgul = getObjectFromGUID(players["Red"].tracker.guid)
+            if nazgul then
+                nazgul.jointTo(tracker, {type = 'Fixed'})
+            end
+        end, function() return obj.resting end)
+    end
+
+    ui.updateTracker(players["Red"].score, players["Yellow"].score)
+
+    --if side == "left" then return end
+
+    -- Bonus notification
+    if player_.score % 3 == 0 then
+        broadcastToColor("– ".. string.format(loc.get("effects", LANG)[questBonuses[player_.score]]) .. " –", color, colors["Silver"])
+    end
+
+    if not Global.getVar('LOGGING') then return end
+
+    if streakTimer then
+        Wait.stop(streakTimer)
+        streakTimer = nil
+    end
+
+    clickStreak = clickStreak + 1
+    totalCount = totalCount + 1
+
+    streakTimer = Wait.time(function()
+
+        printToAll(string.format(loc.get("QUEST_ADVANCE", LANG) .. " ([FFCE00]x%d[-])", loc.get("players", LANG)[player_.name], totalCount), colors["Blue"])
+        clickStreak = 0
+        totalCount = 0
+        streakTimer = nil
+    end, 0.3)
+end
+
+function player.addAbility(player_, trigger, effect, race)
+    player_.passiveEffects[trigger][effect] = {isPresent = true, race = race}
+end
+
+function player.removeAbility(player_, trigger, effect)
+    player_.passiveEffects[trigger][effect] = {isPresent = false, race = "none"}
+end
+
+function player.addRegion(player_, region)
+    if player_.regions[region] then return end
+    player_.regions[region] = true
+
+    local count = player.getRegionsCount(player_)
+    ui.updateRegionCounter(player_.name, count)
+end
+
+function player.loseRegion(player_, region)
+    player_.regions[region] = false
+
+    local count = player.getRegionsCount(player_)
+    ui.updateRegionCounter(player_.name, count)
+end
+
+function player.addSkill(player_, skill)
+    if skill.amount == 9 then return end
+    player_.skills[skill.name] = player_.skills[skill.name] + skill.amount
+    ui.updateSkill(player_.name, skill.name, player_.skills[skill.name])
+end
+
+function player.removeSkill(player_, skill)
+    if skill.amount == 9 then return end
+    player_.skills[skill.name] = math.max(0, player_.skills[skill.name] - skill.amount)
+    ui.updateSkill(player_.name, skill.name, player_.skills[skill.name])
+end
+
+function player.setNewRegion(color,  region)
+    players[color].newRegion = region
+end
+
+function player.resetNewRegion(color)
+    players[color].newRegion = ""
+end
+
+function player.addAlliance(player_, race)
+    if player_.alliances[race] then return end
+    player_.alliances[race] = true
+    ui.updateAlliance(player_.name, race, true)
+end
+
+function player.removeAlliance(player_, race)
+    player_.alliances[race] = false
+    ui.updateAlliance(player_.name, race, false)
+end
+
+function player.haveRace(player_, race)
+    local zone = getObjectFromGUID(player_.playZones["Green"])
+    if not zone then return false end
+
+    for _, obj in ipairs(zone.getObjects()) do
+        if alliances.getAlliance(obj.getGMNotes()) == race then return true end
+    end
+    return false
+end
+
+function player.updateLandmark(player_, landmark)
+    if landmark == "" or landmark == nil then return end
+
+    local built = not player_.landmarks[landmark]
+    player_.landmarks[landmark] = built
+
+    if questLandmarks[landmark] then
+        player_.movesLeft = math.max(0, player_.movesLeft + questLandmarks[landmark] * (built and 1 or -1))
+        ui.updateQuestPanel({movesLeft = player_.movesLeft, playerSide = player_.name})
+    end
+end
+
+function player.getLandmarkCount(player_)
+    local count = 0
+    for _, built in pairs(player_.landmarks) do
+        if built then count = count + 1 end
+    end
+    return count
+end
+
+function player.getLandmarks(player_)
+    local landmarks = {}
+    for name, built in pairs(player_.landmarks) do
+        name = name:gsub("[‘’´`]", "'")   -- Replace curly apostrophes and accents with straight '
+        name = name:gsub("[“”]", '"')
+        if built then table.insert(landmarks, name) end
+    end
+    return landmarks
+end
+
+function player.getCoinCount(player_)
+    return getObjectFromGUID(player_.coinBag).getQuantity()
+end
+
+function player.getRacesCount(player_)
+    local raceCount = 0
+    for _, available in pairs(player_.alliances) do
+        if available then raceCount = raceCount + 1 end
+    end
+    return raceCount
+end
+
+function player.getRace(player_)
+    local races = {}
+    for race, ally in pairs(player_.alliances) do
+        if ally then table.insert(races, race) end
+    end
+    return races
+end
+
+function player.getRegionsCount(player_)
+    local landCount = 0
+    for _, present in pairs(player_.regions) do
+        if present then landCount = landCount + 1 end
+    end
+    return landCount
+end
+
+function player.getColor(index)
+    return colorList[index]
+end
+
+function player.getSide(index)
+    return sides[index]
+end
+
+function player.getSides()
+    return sides
+end
+
+function player.getPlayerBySide(side)
+    return players[players.getSideColor(side)]
+end
+
+function player.getSideByColor(color)
+    return players[color].name
+end
+
+function player.getSideColor(side)
+    return side == "Sauron" and colorList[1] or colorList[2]
+end
+
+setmetatable(players, { __index = player })
+
+return players
+
 end)
 __bundle_register("localization", function(require, _LOADED, __bundle_register, __bundle_modules)
 -- Localization system for Lord of the Rings Duel mod
@@ -2516,538 +3312,6 @@ end
 return localization
 
 end)
-__bundle_register("stats", function(require, _LOADED, __bundle_register, __bundle_modules)
-local stats = {}
-
-local colors = require("colors")
-
-local WEB_REQUEST_URL = "https://script.google.com/macros/s/AKfycbxLpMMmruJN160GlnmMWZoQrD1ctA-iwW1xko1v9edwP1m5O0nbeQ9tvGer7T4nRpOh0w/exec"
-local ROMAN = {"I", "II", "III"}
-local SIDE_ORDER = {"Fellowship", "Sauron"}
-
-function stats.makeSnapshot()
-    local playerData = {}
-    local players = require("players")
-
-    local durationSeconds = os.time() - game.startTime
-    --local minutes = math.floor(durationSeconds / 60)
-    --local seconds = durationSeconds % 60
-    --local duration = string.format("%02d:%02d", minutes, seconds)
-
-    for _, side in ipairs(SIDE_ORDER) do
-        local color = players.getSideColor(side)
-        local player = players[color]
-        local seatedPlayer = Player[color]
-
-        table.insert(playerData, {
-            side = side,
-            name = seatedPlayer and seatedPlayer.steam_name or player.name,
-            score = math.floor(player.score / 14 * 100),
-            coins = players.getCoinCount(player),
-            regions = players.getRegionsCount(player),
-            races = players.getRacesCount(player),
-            landmarks = players.getLandmarks(player)
-        })
-    end
-
-    Global.setTable('snapshot', {
-        duration = durationSeconds,
-        winner = game.winner,
-        condition = game.condition,
-        chapter = ROMAN[math.min(game.chapterCount, 3)],
-        allies = game.allies,
-        shire = game.shire,
-        grond = game.grond,
-        playerData = playerData,
-        comment = nil
-    })
-end
-
-function stats.send(comment)
-    local snapshot = Global.getTable('snapshot')
-    if not snapshot then
-        printToAll("No stats snapshot is available to send.", colors["Red"])
-        return false
-    end
-
-    snapshot.comment = comment
-
-    local headers = {
-        ["Content-Type"] = "application/json",
-        Accept = "text/plain",
-    }
-
-    local body = JSON.encode(snapshot)
-
-    WebRequest.custom(WEB_REQUEST_URL, 'POST', true, body, headers, function(request)
-        if request.is_error then
-            printToAll("Request failed: " .. request.error, colors["Red"])
-            print("wrong(!")
-            return
-        end
-
-        local contentType = request.getResponseHeader("Content-Type") or ""
-        if contentType ~= "text/plain" and not contentType:match("^text/plain;") then
-            printToAll("Unexpected content type: " .. contentType, colors["Red"])
-            print("wrong(!")
-            return
-        end
-
-        if request.text and request.text:match("^Error:") then
-            printToAll("Stats service returned an error: " .. request.text, colors["Red"])
-            print("wrong(!")
-            return
-        end
-
-        broadcastToAll("Game stats successfully sent!", colors["Light Green"])
-    end)
-
-    return true
-end
-
-return stats
-
-end)
-__bundle_register("players", function(require, _LOADED, __bundle_register, __bundle_modules)
-local players = {
-    ["Yellow"] = {
-        name = "Fellowship",
-        score = 0,
-        regions = {
-            ["Enedwaith"] = false,
-            ["Gondor"] = false,
-            ["Rohan"] = false,
-            ["Lindon"] = false,
-            ["Rhovanion"] = false,
-            ["Arnor"] = true,
-            ["Mordor"] = false
-        },
-        landmarks = {
-            ["Barad-Dûr"] = false,
-            ["Helm’s Deep"] = false,
-            ["Isengard"] = false,
-            ["Bree"] = false,
-            ["Erebor"] = false,
-            ["Minas Tirith"] = false,
-            ["Grey Havens"] = false,
-            ["The Shire"] = false,
-            ["Grond"] = false
-        },
-        alliances = {
-            ["Dwarves"] = false,
-            ["Elves"] = false,
-            ["Hobbits"] = false,
-            ["Humans"] = false,
-            ["Ents"] = false,
-            ["Wizards"] = false,
-            ["Eagles"] = false
-        },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
-        movesLeft = 0,
-        newRegion = "",
-        skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
-        coinBag = "292fbe",
-        tracker = {guid = "e96f15", posX = "-5.56", offset = 0.837},
-        fontColor = "Yellow"
-
-    },
-    ["Red"] = {
-        name = "Sauron",
-        score = 0,
-        scoreLock = 0,
-        regions = {
-            ["Enedwaith"] = false,
-            ["Gondor"] = false,
-            ["Rohan"] = false,
-            ["Lindon"] = false,
-            ["Rhovanion"] = false,
-            ["Arnor"] = false,
-            ["Mordor"] = true
-        },
-        alliances = {
-            ["Dwarves"] = false,
-            ["Elves"] = false,
-            ["Hobbits"] = false,
-            ["Humans"] = false,
-            ["Ents"] = false,
-            ["Wizards"] = false,
-            ["Eagles"] = false
-        },
-        landmarks = {
-            ["Barad-Dûr"] = false,
-            ["Helm’s Deep"] = false,
-            ["Isengard"] = false,
-            ["Bree"] = false,
-            ["Erebor"] = false,
-            ["Minas Tirith"] = false,
-            ["Grey Havens"] = false,
-            ["The Shire"] = false,
-            ["Grond"] = false
-        },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
-        movesLeft = 0,
-        newRegion = "",
-        skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
-        coinBag = "6f7684",
-        tracker = {guid = "cec60a", posX = "-11.48", offset = 0.83},
-        fontColor = "Black"
-    }
-}
-
-local alliances = require("alliances")
-local sounds = require("sounds")
-local ui = require("ui")
-local loc = require("localization")
-
-local colorList = {"Red", "Yellow"}
-local sides = {"Sauron", "Fellowship"}
-
-local questBonuses = {
-    [3] = "Coin",
-    [6] = "NewUnit",
-    [9] = "Turn",
-    [12] = "DestroyFortress"
-}
-
-local questLandmarks = {["Isengard"] = 1, ["Minas Tirith"] = 2}
-
-local ringStreak = 0
-local clickStreak = 0
-local totalCount = 0
-local streakTimer = nil
-
-local powerTokenGuid = ""
-
-local player = {}
-
---- Starts a player's turn and updates UI accordingly
--- @param color string The player color ("Red" or "Yellow")
-function player.turn(color)
-    local player_ = players[color]
-    player_.newRegion = ""
-
-    if not Turns.enable then
-        ui.showTurnUI(color)
-    else
-        print("Turn enabled, passing to -> " .. color)
-        Wait.time(function ()
-            ui.showTurnUI(table.concat(colorList, "|"))
-        end, 2)
-        Turns.turn_color = color
-    end
-
-    local name = loc.get("players", LANG)[player_.name]
-    broadcastToAll(string.format(loc.get("PLAYER_TURN", LANG), name), colors[player_.fontColor])
-end
-
---- Attempts to end a player's turn with validation checks
--- @param color string The player color ("Red" or "Yellow")
--- @return boolean Whether the turn was successfully ended
-function player.endTurn(color)
-    local player_ = players[color]
-
-    if player_.movesLeft > 0 and player_.score < 14 then
-        broadcastToColor(string.format(loc.get("QUEST_ALERT", LANG), player_.movesLeft), color, colors["Red"])
-        return false
-    end
-
-    sounds.play("End Turn")
-    ui.hideTurnUI(color)
-
-    local newRegion = player_.newRegion
-    if newRegion ~= "" and Global.getVar('LOGGING') then
-        local region = loc.get("regions", LANG)[newRegion]
-        if LANG == "ua" then region = region .. "i" end
-        broadcastToAll(string.format("[%s]" .. loc.get("BUILD_FORTRESS", LANG) .. "[-]", colors.regions[newRegion], loc.get("players", LANG)[player_.name], region), "White")
-    end
-    return true
-end
-
---- Adds one point to a player's score
--- @param color string The player color ("Red" or "Yellow")
-function player.addScore(color)
-    local player_ = players[color]
-    local name = player_.name
-
-    if name == "Sauron" and player_.scoreLock > 0 then
-        local token = getObjectFromGUID(powerTokenGuid)
-        if not token then return end
-        if token.getQuantity() == -1 then
-            players["Red"].scoreLock = 0
-            token.destruct()
-        else
-            token.takeObject().destruct()
-        end
-        player_.movesLeft = math.max(0, player_.movesLeft - 1)
-        ui.updateQuestPanel({movesLeft = player_.movesLeft, lockLeft = player_.scoreLock, playerSide = name})
-        return
-    end
-
-    local oldScore = players[color].score
-    players[color].score = math.min(players[color].score + 1, 14)
-    if oldScore == players[color].score then return end
-
-    player.moveRingQuest(color)
-end
-
-function player.removeScore(color)
-    local oldScore = players[color].score
-    players[color].score = math.max(players[color].score - 1, 0)
-    if oldScore == players[color].score then return end
-
-    player.moveRingQuest(color)
-end
-
-function player.removeScoreLock()
-    local token = getObjectFromGUID("7eaeec")
-end
-
-function player.updateSauronScoreLock(amount, guid)
-    if guid then powerTokenGuid = guid end
-
-    local newValue = math.max(0, players["Red"].scoreLock + amount)
-    players["Red"].scoreLock = math.min(newValue, 14)
-    ui.updateQuestPanel({lockLeft = players["Red"].scoreLock, playerSide = players["Red"].name})
-    if amount > 0 then
-        printToAll(string.format(loc.get("SAURON_SCORE_LOCKED", LANG), colors.cards["Allies"], colors.allies["Sauron"], players["Red"].scoreLock))
-    end
-end
-
-function player.getNazgulPowerTokenGUID()
-    return powerTokenGuid
-end
-
-function player.moveRingQuest(color)
-    local player_ = players[color]
-    local name = player_.name
-    local tracker = player_.tracker
-    local obj = getObjectFromGUID(tracker.guid)
-
-    player_.movesLeft = math.max(0, player_.movesLeft - 1)
-
-    ui.updateQuestPanel({movesLeft = player_.movesLeft, playerSide = name})
-
-    if not obj then
-        log("Can't find tracker for " .. player_.name)
-        return
-    end
-
-    if obj.resting then tracker.posX = obj.getPosition()[1] ringStreak = 0 end
-
-    ringStreak = ringStreak + 1
-
-    if name == "Fellowship" then
-        local nazgul = getObjectFromGUID(players["Red"].tracker.guid)
-        if nazgul then
-            nazgul.jointTo()
-            obj.addAttachment(nazgul)
-            if powerTokenGuid ~= "" then
-                local token = getObjectFromGUID(powerTokenGuid)
-                if token then token.jointTo() obj.addAttachment(token) end
-            end
-        end
-    else
-        obj.jointTo()
-    end
-
-    --local sideCoef = (side == "left") and -1 or 1
-    local sideCoef = 1
-    local newPos = obj.getPosition()
-    newPos[1] = tracker.posX + (ringStreak * tracker.offset * sideCoef)
-    newPos[3] = newPos[3] - 0.004 * sideCoef
-    obj.setPositionSmooth(newPos, false, true)
-
-    if name == "Fellowship" then
-        Wait.condition(function()
-            obj.removeAttachments()
-            local nazgul = getObjectFromGUID(players["Red"].tracker.guid)
-            if nazgul then
-                nazgul.jointTo(tracker, {type = 'Fixed'})
-            end
-        end, function() return obj.resting end)
-    end
-
-    ui.updateTracker(players["Red"].score, players["Yellow"].score)
-
-    --if side == "left" then return end
-
-    -- Bonus notification
-    if player_.score % 3 == 0 then
-        broadcastToColor("– ".. string.format(loc.get("effects", LANG)[questBonuses[player_.score]]) .. " –", color, colors["Silver"])
-    end
-
-    if not Global.getVar('LOGGING') then return end
-
-    if streakTimer then
-        Wait.stop(streakTimer)
-        streakTimer = nil
-    end
-
-    clickStreak = clickStreak + 1
-    totalCount = totalCount + 1
-
-    streakTimer = Wait.time(function()
-
-        printToAll(string.format(loc.get("QUEST_ADVANCE", LANG) .. " ([FFCE00]x%d[-])", loc.get("players", LANG)[player_.name], totalCount), colors["Blue"])
-        clickStreak = 0
-        totalCount = 0
-        streakTimer = nil
-    end, 0.3)
-end
-
-function player.addAbility(player_, trigger, effect, race)
-    player_.passiveEffects[trigger][effect] = {isPresent = true, race = race}
-end
-
-function player.removeAbility(player_, trigger, effect)
-    player_.passiveEffects[trigger][effect] = {isPresent = false, race = "none"}
-end
-
-function player.addRegion(player_, region)
-    if player_.regions[region] then return end
-    player_.regions[region] = true
-
-    local count = player.getRegionsCount(player_)
-    ui.updateRegionCounter(player_.name, count)
-end
-
-function player.loseRegion(player_, region)
-    player_.regions[region] = false
-
-    local count = player.getRegionsCount(player_)
-    ui.updateRegionCounter(player_.name, count)
-end
-
-function player.addSkill(player_, skill)
-    if skill.amount == 9 then return end
-    player_.skills[skill.name] = player_.skills[skill.name] + skill.amount
-    ui.updateSkill(player_.name, skill.name, player_.skills[skill.name])
-end
-
-function player.removeSkill(player_, skill)
-    if skill.amount == 9 then return end
-    player_.skills[skill.name] = math.max(0, player_.skills[skill.name] - skill.amount)
-    ui.updateSkill(player_.name, skill.name, player_.skills[skill.name])
-end
-
-function player.setNewRegion(color,  region)
-    players[color].newRegion = region
-end
-
-function player.resetNewRegion(color)
-    players[color].newRegion = ""
-end
-
-function player.addAlliance(player_, race)
-    if player_.alliances[race] then return end
-    player_.alliances[race] = true
-    ui.updateAlliance(player_.name, race, true)
-end
-
-function player.removeAlliance(player_, race)
-    player_.alliances[race] = false
-    ui.updateAlliance(player_.name, race, false)
-end
-
-function player.haveRace(player_, race)
-    local zone = getObjectFromGUID(player_.playZones["Green"])
-    if not zone then return false end
-
-    for _, obj in ipairs(zone.getObjects()) do
-        if alliances.getAlliance(obj.getGMNotes()) == race then return true end
-    end
-    return false
-end
-
-function player.updateLandmark(player_, landmark)
-    if landmark == "" or landmark == nil then return end
-
-    local built = not player_.landmarks[landmark]
-    player_.landmarks[landmark] = built
-
-    if questLandmarks[landmark] then
-        player_.movesLeft = math.max(0, player_.movesLeft + questLandmarks[landmark] * (built and 1 or -1))
-        ui.updateQuestPanel({movesLeft = player_.movesLeft, playerSide = player_.name})
-    end
-end
-
-function player.getLandmarkCount(player_)
-    local count = 0
-    for _, built in pairs(player_.landmarks) do
-        if built then count = count + 1 end
-    end
-    return count
-end
-
-function player.getLandmarks(player_)
-    local landmarks = {}
-    for name, built in pairs(player_.landmarks) do
-        name = name:gsub("[‘’´`]", "'")   -- Replace curly apostrophes and accents with straight '
-        name = name:gsub("[“”]", '"')
-        if built then table.insert(landmarks, name) end
-    end
-    return landmarks
-end
-
-function player.getCoinCount(player_)
-    return getObjectFromGUID(player_.coinBag).getQuantity()
-end
-
-function player.getRacesCount(player_)
-    local raceCount = 0
-    for _, available in pairs(player_.alliances) do
-        if available then raceCount = raceCount + 1 end
-    end
-    return raceCount
-end
-
-function player.getRace(player_)
-    local races = {}
-    for race, ally in pairs(player_.alliances) do
-        if ally then table.insert(races, race) end
-    end
-    return races
-end
-
-function player.getRegionsCount(player_)
-    local landCount = 0
-    for _, present in pairs(player_.regions) do
-        if present then landCount = landCount + 1 end
-    end
-    return landCount
-end
-
-function player.getColor(index)
-    return colorList[index]
-end
-
-function player.getSide(index)
-    return sides[index]
-end
-
-function player.getSides()
-    return sides
-end
-
-function player.getPlayerBySide(side)
-    return players[players.getSideColor(side)]
-end
-
-function player.getSideByColor(color)
-    return players[color].name
-end
-
-function player.getSideColor(side)
-    return side == "Sauron" and colorList[1] or colorList[2]
-end
-
-setmetatable(players, { __index = player })
-
-return players
-
-end)
 __bundle_register("ui", function(require, _LOADED, __bundle_register, __bundle_modules)
 --- UI management module for handling game interface updates and visibility
 ui = {}
@@ -3288,6 +3552,299 @@ end
 setmetatable(alliances, { __index = alliance})
 
 return alliances
+end)
+__bundle_register("colors", function(require, _LOADED, __bundle_register, __bundle_modules)
+--- Color definitions for the game including UI colors, card colors, region colors, landmarks, and skills
+-- This table contains all the color constants used throughout the game for consistency
+colors = {
+    ["Yellow"] = Color.new(1, 206 /255, 0),
+    ["Red"] = Color.new(1, 49 /255, 49 /255),
+    ["Light Red"] = Color.new(1, 71 /255, 77 /255),
+    ["Blue"] = Color.new(94 /255, 128 /255, 242 /255),
+    ["Green"] = Color.new(80 /255, 200 /255, 120 /255),
+    ["Light Green"] = Color.new(128 /255, 237 /255, 128 /255),
+    ["Purple"] = Color.new(206 /255, 128 /255, 1),
+    ["Pink"] = Color.new(1, 105 /255, 180 /255),
+    ["Golden"] = Color.new(255 /255, 179 /255, 39 /255),
+    ["Silver"] = Color.new(220 /255, 220 /255, 220 /255),
+    ["Gray"] = Color.new(160 /255, 160 /255, 160 /255),
+    ["Brown"] = Color.new(101 /255, 67 /255, 33 /255),
+    ["Black"] = "Black",
+    cards = {
+        ["Skill"] = "DCDCDC", --"DBD6CE",
+        ["Red"] = "F44B42",
+        ["Blue"] = "598FE0",
+        ["Yellow"] = "FFCE00",
+        ["Green"] = "79CE58", --"77CC5F",
+        ["Landmark"] = "EAE5DC",
+        ["Allies"] = "72A0EA",
+    },
+    regions = {
+        ["Lindon"] = "5FAAB2",
+        ["Arnor"] = "444444",
+        ["Rhovanion"] = "6CAC59",
+        ["Rohan"] = "376628",
+        ["Gondor"] = "32509B",
+        ["Enedwaith"] = "A92F3C",
+        ["Mordor"] = "B83526",
+    },
+    landmarks = {
+        ["Barad-Dûr"] = "DB4032",
+        ["Helm’s Deep"] = "6786D2",
+        ["Isengard"] = "5D6D7E",
+        ["Bree"] = "63D869",
+        ["Erebor"] = "3498DB",
+        ["Minas Tirith"] = "F39C12",
+        ["Grey Havens"] = "F1C40F",
+        ["The Shire"] = "27AE60",
+        ["Grond"] = "34495E"
+    },
+    skills = {
+        ["Ruse"] = "606060",
+        ["Strength"] = "26AEF2",
+        ["Courage"] = "E84022",
+        ["Knowledge"] = "00CE6A",
+        ["Leadership"] = "CC4BBA"
+    },
+    allies = {
+        ["Sauron"] = "EE1D23",
+        ["Fellowship"] = "FDE803"
+    }
+}
+
+-- Function to get a color by name
+function colors.getColor(name)
+    return colors[name]
+end
+
+-- Function to blend two colors
+function colors.blend(color1, color2, ratio)
+    local r = color1.r * (1 - ratio) + color2.r * ratio
+    local g = color1.g * (1 - ratio) + color2.g * ratio
+    local b = color1.b * (1 - ratio) + color2.b * ratio
+    return Color.new(r, g, b)
+end
+
+-- Function to lighten a color
+function colors.lighten(color, amount)
+    local r = math.min(color.r + amount, 1)
+    local g = math.min(color.g + amount, 1)
+    local b = math.min(color.b + amount, 1)
+    return Color.new(r, g, b)
+end
+
+-- Function to darken a color
+function colors.darken(color, amount)
+    local r = math.max(color.r - amount, 0)
+    local g = math.max(color.g - amount, 0)
+    local b = math.max(color.b - amount, 0)
+    return Color.new(r, g, b)
+end
+
+return colors
+end)
+__bundle_register("allies", function(require, _LOADED, __bundle_register, __bundle_modules)
+local allies = {}
+
+local ALLIES_GUIDS = {
+    ["Fellowship"] = "997d96",
+    ["Sauron"] = "4a74d5",
+}
+local ZONES_GUIDS = {"964d61", "1abe3e"}
+
+local GAME_BOX_GUID = "85406c"
+local RULES_GUID = "11d900"
+local POWER_TOKEN_GUID = "7eaeec"
+
+local TOKEN_LAYOUT_X = 4.54
+local TOKEN_LAYOUT_Y = 1.86
+local TOKEN_LAYOUT_Z = {-9.35, -9.35, -15.48}
+
+local PLAYER_TOKEN_POS = {16.82, 1.75, -23.60}
+
+local ALLY_SLOT_ALPHA = {
+    ["Fellowship"] = 0.2,
+    ["Sauron"] = 0.43
+}
+function allies.getDeck(side)
+    local deck = getObjectFromGUID(ALLIES_GUIDS[side])
+    if not deck then
+        local colors = require("colors")
+        broadcastToAll(side .. " Ally deck not found", colors["Red"])
+        return
+    end
+    return deck
+end
+
+
+function allies.shuffle()
+    for team, _ in pairs(ALLIES_GUIDS) do
+        local deck = allies.getDeck(team)
+        if deck then
+            deck.shuffle()
+        end
+    end
+end
+
+function allies.dealPowerTokens()
+    local token = getObjectFromGUID(POWER_TOKEN_GUID)
+    if not token then
+        local colors = require("colors")
+        broadcastToAll("Power token(s) not found", colors["Red"])
+        return
+    end
+
+    for i = 1, 2 do
+        token.takeObject({
+            position = {(i == 1) and -PLAYER_TOKEN_POS[1] or PLAYER_TOKEN_POS[1], PLAYER_TOKEN_POS[2], PLAYER_TOKEN_POS[3]},
+            smooth = true,
+        })
+    end
+end
+
+function allies.setupPowerTokens(chapter_num)
+    local token = getObjectFromGUID(POWER_TOKEN_GUID)
+    if not token then
+        local colors = require("colors")
+        broadcastToAll("Power token(s) not found", colors["Red"])
+        return
+    end
+
+    for i = 1, 2 do
+        token.takeObject({
+            position = {(i == 1) and -TOKEN_LAYOUT_X or TOKEN_LAYOUT_X, TOKEN_LAYOUT_Y, TOKEN_LAYOUT_Z[chapter_num]},
+            smooth = true,
+        })
+    end
+end
+
+function allies.showExpansion()
+    for _, guid in ipairs(ZONES_GUIDS) do
+        for _, obj in ipairs(getObjectFromGUID(guid).getObjects()) do
+            if obj.type == "Tile" then
+                obj.setColorTint({r = 1, g = 1, b = 1, a = ALLY_SLOT_ALPHA[obj.getGMNotes()]})
+            end
+        end
+    end
+end
+
+function allies.removeExpansion()
+    local sheets = getObjectsWithTag("Allies Sheet")
+    for _, sheet in ipairs(sheets) do
+        sheet.destruct()
+    end
+
+    local gamebox = getObjectFromGUID(GAME_BOX_GUID)
+    if not gamebox then return end
+
+    local rules = getObjectFromGUID(RULES_GUID)
+    if rules then rules.setLock(false) gamebox.putObject(rules) end
+
+    local cards = getObjectsWithTag("Ally Card")
+    for _, obj in ipairs(cards) do
+        if obj.type == "Deck" then
+            gamebox.putObject(obj)
+        end
+    end
+    local tokens = getObjectsWithTag("Power Token")
+    for _, obj in ipairs(tokens) do
+        gamebox.putObject(obj)
+    end
+end
+
+return allies
+end)
+__bundle_register("stats", function(require, _LOADED, __bundle_register, __bundle_modules)
+local stats = {}
+
+local colors = require("colors")
+
+local WEB_REQUEST_URL = "https://script.google.com/macros/s/AKfycbxLpMMmruJN160GlnmMWZoQrD1ctA-iwW1xko1v9edwP1m5O0nbeQ9tvGer7T4nRpOh0w/exec"
+local ROMAN = {"I", "II", "III"}
+local SIDE_ORDER = {"Fellowship", "Sauron"}
+
+function stats.makeSnapshot()
+    local playerData = {}
+    local players = require("players")
+
+    local durationSeconds = os.time() - game.startTime
+    --local minutes = math.floor(durationSeconds / 60)
+    --local seconds = durationSeconds % 60
+    --local duration = string.format("%02d:%02d", minutes, seconds)
+
+    for _, side in ipairs(SIDE_ORDER) do
+        local color = players.getSideColor(side)
+        local player = players[color]
+        local seatedPlayer = Player[color]
+
+        table.insert(playerData, {
+            side = side,
+            name = seatedPlayer and seatedPlayer.steam_name or player.name,
+            score = math.floor(player.score / 14 * 100),
+            coins = players.getCoinCount(player),
+            regions = players.getRegionsCount(player),
+            races = players.getRacesCount(player),
+            landmarks = players.getLandmarks(player)
+        })
+    end
+
+    Global.setTable('snapshot', {
+        duration = durationSeconds,
+        winner = game.winner,
+        condition = game.condition,
+        chapter = ROMAN[math.min(game.chapterCount, 3)],
+        allies = game.allies,
+        shire = game.shire,
+        grond = game.grond,
+        playerData = playerData,
+        comment = nil
+    })
+end
+
+function stats.send(comment)
+    local snapshot = Global.getTable('snapshot')
+    if not snapshot then
+        printToAll("No stats snapshot is available to send.", colors["Red"])
+        return false
+    end
+
+    snapshot.comment = comment
+
+    local headers = {
+        ["Content-Type"] = "application/json",
+        Accept = "text/plain",
+    }
+
+    local body = JSON.encode(snapshot)
+
+    WebRequest.custom(WEB_REQUEST_URL, 'POST', true, body, headers, function(request)
+        if request.is_error then
+            printToAll("Request failed: " .. request.error, colors["Red"])
+            print("wrong(!")
+            return
+        end
+
+        local contentType = request.getResponseHeader("Content-Type") or ""
+        if contentType ~= "text/plain" and not contentType:match("^text/plain;") then
+            printToAll("Unexpected content type: " .. contentType, colors["Red"])
+            print("wrong(!")
+            return
+        end
+
+        if request.text and request.text:match("^Error:") then
+            printToAll("Stats service returned an error: " .. request.text, colors["Red"])
+            print("wrong(!")
+            return
+        end
+
+        broadcastToAll("Game stats successfully sent!", colors["Light Green"])
+    end)
+
+    return true
+end
+
+return stats
+
 end)
 __bundle_register("logger", function(require, _LOADED, __bundle_register, __bundle_modules)
 local logger = {}

@@ -122,6 +122,28 @@ local GAME_MENU_XML = [[
                     </Button>
                 </Panel>
             </HorizontalLayout>
+            <VerticalLayout id="characterSelector" active="false" class="contentList" spacing="120" childAlignment="UpperCenter">
+                <HorizontalLayout childAlignment="MiddleCenter" spacing="300">
+                    <Button id="charWitchKingBtn"  width="2700" height="700" sprite="RectButton" onClick="selectCharacter(witch-king)"><Text class="btnText" fontSize="170">Witch-King</Text></Button>
+                    <Button id="charGaladrielBtn"  width="2700" height="700" sprite="RectButton" onClick="selectCharacter(galadriel)"><Text class="btnText" fontSize="170">Galadriel</Text></Button>
+                </HorizontalLayout>
+                <HorizontalLayout childAlignment="MiddleCenter" spacing="300">
+                    <Button id="charTomBtn"        width="2700" height="700" sprite="RectButton" onClick="selectCharacter(tom-bombadil)"><Text class="btnText" fontSize="155">Tom Bombadil</Text></Button>
+                    <Button id="charSarumanBtn"    width="2700" height="700" sprite="RectButton" onClick="selectCharacter(saruman)"><Text class="btnText" fontSize="170">Saruman</Text></Button>
+                </HorizontalLayout>
+                <HorizontalLayout childAlignment="MiddleCenter" spacing="300">
+                    <Button id="charElrondBtn"     width="2700" height="700" sprite="RectButton" onClick="selectCharacter(elrond)"><Text class="btnText" fontSize="170">Elrond</Text></Button>
+                    <Button id="charSmaugBtn"      width="2700" height="700" sprite="RectButton" onClick="selectCharacter(smaug)"><Text class="btnText" fontSize="170">Smaug</Text></Button>
+                </HorizontalLayout>
+                <HorizontalLayout childAlignment="MiddleCenter" spacing="300">
+                    <Button id="charSauronBtn"     width="2700" height="700" sprite="RectButton" onClick="selectCharacter(sauron)"><Text class="btnText" fontSize="170">Sauron</Text></Button>
+                    <Button id="charGandalfBtn"    width="2700" height="700" sprite="RectButton" onClick="selectCharacter(gandalf)"><Text class="btnText" fontSize="170">Gandalf</Text></Button>
+                </HorizontalLayout>
+                <HorizontalLayout childAlignment="MiddleCenter" spacing="300">
+                    <Button id="charEowynBtn"      width="2700" height="700" sprite="RectButton" onClick="selectCharacter(eowyns-stew)"><Text class="btnText" fontSize="155">Eowyn's Stew</Text></Button>
+                    <Button id="charRandomBtn"     width="2700" height="700" sprite="RectButton" onClick="selectCharacter(random)"><Text class="btnText" fontSize="170">Random</Text></Button>
+                </HorizontalLayout>
+            </VerticalLayout>
         </Panel>
         <Panel>
             <Button id="mainBtn" class="mainBtn" offsetXY="0 -500" onClick="nextPage">
@@ -244,7 +266,24 @@ local setup = {
     ["sfx"] = true,
     ["solo"] = false,
     ["botSide"] = "Red",
+    ["botCharacter"] = "Witch-King",
 }
+
+local CHARACTER_MAP = {
+    ["witch-king"]  = "Witch-King",
+    ["galadriel"]   = "Galadriel",
+    ["tom-bombadil"]= "Tom Bombadil",
+    ["saruman"]     = "Saruman",
+    ["elrond"]      = "Elrond",
+    ["smaug"]       = "Smaug",
+    ["sauron"]      = "Sauron",
+    ["gandalf"]     = "Gandalf",
+    ["eowyns-stew"] = "Eowyn's Stew",
+}
+local CHARACTER_IDS = {"witch-king","galadriel","tom-bombadil","saruman","elrond","smaug","sauron","gandalf","eowyns-stew"}
+local selectedCharBtn = nil  -- currently highlighted character button id
+
+local soloPage = 0  -- 0=gameMode, 1=sideSelector, 2=characterSelector
 
 local pageIndex = 1
 local mainButton = "CONFIRM"
@@ -311,10 +350,24 @@ end
 function prevPage(player, input)
     if input ~= "-1" then return end
 
+    -- Handle solo sub-pages before normal page navigation
+    if soloPage == 2 then
+        self.UI.hide("characterSelector")
+        self.UI.show("sideSelector")
+        self.UI.setAttribute("setupTitle", "text", "Side:")
+        soloPage = 1
+        return
+    elseif soloPage == 1 then
+        self.UI.hide("sideSelector")
+        self.UI.show("gameMode")
+        self.UI.setAttribute("setupTitle", "text", loc.get(pages[pageIndex].title, Global.getVar("LANG")))
+        soloPage = 0
+        return
+    end
+
     pageIndex = math.max(1, pageIndex - 1)
 
     self.UI.setAttribute("setupTitle", "text", loc.get(pages[pageIndex].title, Global.getVar("LANG")))
-    self.UI.hide("sideSelector")
     self.UI.hide(pages[pageIndex + 1].id)
     self.UI.show(pages[pageIndex].id)
 
@@ -346,6 +399,7 @@ function setupChapter(color, input)
         sfx = setup["sfx"],
         solo = setup["solo"],
         botSide = setup["botSide"],
+        botCharacter = setup["botCharacter"],
         winner = "",
         condition = "",
         startTime = os.time(),
@@ -645,22 +699,103 @@ function selectMode(player, mode)
         setup["solo"] = true
         self.UI.hide("gameMode")
         self.UI.show("sideSelector")
+        self.UI.setAttribute("setupTitle", "text", "Side:")
+        soloPage = 1
     else
         setup["solo"] = false
+        soloPage = 0
         self.UI.setAttribute("mode2PlayerBtn", "color", "rgba(250,197,28,0.85)")
         self.UI.setAttribute("modeSoloBtn",    "color", "rgba(255,255,255,0.35)")
     end
 end
 
 function selectSide(player, side)
+    local humanColor = side == "fellowship" and "Yellow" or "Red"
+    setup["botSide"] = side == "fellowship" and "Red" or "Yellow"
+
+    local seated = getSeatedPlayers()
+    if #seated > 0 and seated[1] ~= humanColor then
+        Player[seated[1]].changeColor(humanColor)
+    end
+
     if side == "fellowship" then
-        setup["botSide"] = "Red"
         self.UI.setAttribute("sideFellowshipBtn", "color", "rgba(250,197,28,0.85)")
         self.UI.setAttribute("sideSauronBtn",     "color", "rgba(255,255,255,0.35)")
     else
-        setup["botSide"] = "Yellow"
         self.UI.setAttribute("sideSauronBtn",     "color", "rgba(250,197,28,0.85)")
         self.UI.setAttribute("sideFellowshipBtn", "color", "rgba(255,255,255,0.35)")
+    end
+
+    self.UI.hide("sideSelector")
+    self.UI.show("characterSelector")
+    self.UI.setAttribute("setupTitle", "text", "Character:")
+    soloPage = 2
+
+    -- Pre-highlight default character
+    highlightCharBtn(setup["botCharacter"])
+end
+
+function highlightCharBtn(charName)
+    -- Clear previous highlight
+    if selectedCharBtn then
+        self.UI.setAttribute(selectedCharBtn, "color", "rgba(255,255,255,0.35)")
+    end
+    -- Find the button id for this character name
+    for key, name in pairs(CHARACTER_MAP) do
+        if name == charName then
+            local btnId = "char" .. key:gsub("^%l", string.upper):gsub("%-(%l)", string.upper) .. "Btn"
+            -- Build btn id from key: witch-king→charWitchKingBtn etc.
+            local idMap = {
+                ["witch-king"]   = "charWitchKingBtn",
+                ["galadriel"]    = "charGaladrielBtn",
+                ["tom-bombadil"] = "charTomBtn",
+                ["saruman"]      = "charSarumanBtn",
+                ["elrond"]       = "charElrondBtn",
+                ["smaug"]        = "charSmaugBtn",
+                ["sauron"]       = "charSauronBtn",
+                ["gandalf"]      = "charGandalfBtn",
+                ["eowyns-stew"]  = "charEowynBtn",
+                ["random"]       = "charRandomBtn",
+            }
+            selectedCharBtn = idMap[key]
+            break
+        end
+    end
+    if selectedCharBtn then
+        self.UI.setAttribute(selectedCharBtn, "color", "rgba(250,197,28,0.85)")
+    end
+end
+
+function selectCharacter(player, charKey)
+    local idMap = {
+        ["witch-king"]   = "charWitchKingBtn",
+        ["galadriel"]    = "charGaladrielBtn",
+        ["tom-bombadil"] = "charTomBtn",
+        ["saruman"]      = "charSarumanBtn",
+        ["elrond"]       = "charElrondBtn",
+        ["smaug"]        = "charSmaugBtn",
+        ["sauron"]       = "charSauronBtn",
+        ["gandalf"]      = "charGandalfBtn",
+        ["eowyns-stew"]  = "charEowynBtn",
+        ["random"]       = "charRandomBtn",
+    }
+
+    -- Clear old highlight
+    if selectedCharBtn then
+        self.UI.setAttribute(selectedCharBtn, "color", "rgba(255,255,255,0.35)")
+    end
+
+    if charKey == "random" then
+        local pick = CHARACTER_IDS[math.random(#CHARACTER_IDS)]
+        setup["botCharacter"] = CHARACTER_MAP[pick]
+        selectedCharBtn = "charRandomBtn"
+        self.UI.setAttribute("charRandomBtn", "color", "rgba(250,197,28,0.85)")
+    else
+        setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
+        selectedCharBtn = idMap[charKey]
+        if selectedCharBtn then
+            self.UI.setAttribute(selectedCharBtn, "color", "rgba(250,197,28,0.85)")
+        end
     end
 end
 
