@@ -1,0 +1,184 @@
+{
+  "GUID": "3d0ee5",
+  "Name": "Custom_Tile",
+  "Transform": {
+    "posX": -0.2811245,
+    "posY": 1.7026546,
+    "posZ": -15.6875381,
+    "rotX": 0.0000292557,
+    "rotY": 180.000046,
+    "rotZ": -0.00003242018,
+    "scaleX": 8.256428,
+    "scaleY": 1,
+    "scaleZ": 8.256428
+  },
+  "Nickname": "Game Menu",
+  "Description": "",
+  "GMNotes": "",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 1,
+    "g": 0.136353374,
+    "b": 0.08535334
+  },
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": true,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": false,
+  "Autoraise": true,
+  "Sticky": false,
+  "Tooltip": false,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "CustomImage": {
+    "ImageURL": "https://i.imgur.com/KB9IIlJ.jpeg",
+    "ImageSecondaryURL": "https://i.imgur.com/KB9IIlJ.jpeg",
+    "ImageScalar": 1,
+    "WidthScale": 0,
+    "CustomTile": {
+      "Type": 0,
+      "Thickness": 0.1,
+      "Stackable": false,
+      "Stretch": true
+    }
+  },
+  "LuaScript": "local colors = require(\"colors\")\r\nlocal loc = require(\"localization\")\r\nlocal ui = require(\"ui\")\r\n\r\nlocal SELECTOR_GUID = \"08097a\"\r\n\r\n-- Language handling\r\nlocal langLoading = false\r\nlocal selectedLang = \"en\"\r\nlocal comment = nil\r\nlocal rules = nil\r\nlocal alliesRules = nil\r\n\r\nlocal setup = {\r\n    [\"shire\"] = true,\r\n    [\"grond\"] = true,\r\n    [\"allies\"] = false,\r\n    [\"sfx\"] =true,\r\n}\r\n\r\nlocal pageIndex = 1\r\nlocal mainButton = \"CONFIRM\"\r\nlocal pages = {\r\n    {\r\n        title = \"PROMO_TILES\",\r\n        id = \"promoTiles\",\r\n    },\r\n    {\r\n        title = \"EXPANSIONS\",\r\n        id = \"expansions\",\r\n    },\r\n}\r\n\r\nfunction onLoad()\r\n    self.setLock(true)\r\n    self.interactable = false\r\n\r\n    rules = getObjectFromGUID(Global.getVar(\"RULES_GUID\"))\r\n    if not rules then print(\"Rules not found\") return end\r\n\r\n    alliesRules = getObjectFromGUID(Global.getVar(\"ALLIES_RULES_GUID\"))\r\n    if not alliesRules then print(\"Allies Rules not found\") return end\r\n\r\n    -- Initialize the language system after loading\r\n    initializeLanguage()\r\nend\r\n\r\n\r\n-- Initialize language system\r\nfunction initializeLanguage()\r\n    -- Set default language from Global if available\r\n    local currentLang = Global.getVar(\"LANG\")\r\n    if currentLang and loc.isSupported(currentLang) then\r\n        selectedLang = currentLang\r\n\r\n        -- Set current language button as selected\r\n        self.UI.setAttribute(selectedLang, \"color\", \"White\")\r\n        self.UI.setAttribute(selectedLang .. \"Label\", \"color\", \"#FAC51C\")\r\n        self.UI.setAttribute(selectedLang, \"class\", \"currentLangBtn\")\r\n\r\n        -- Update language icon\r\n        self.UI.setAttribute(\"langIcon\", \"sprite\", selectedLang .. \"_icon\")\r\n    end\r\n    -- Set up initial UI text\r\n    updateUIText(selectedLang)\r\nend\r\n\r\nfunction nextPage(player, input)\r\n    if input ~= \"-1\" then return end\r\n\r\n    pageIndex = math.min(pageIndex + 1, #pages)\r\n\r\n    self.UI.setAttribute(\"setupTitle\", \"text\", loc.get(pages[pageIndex].title, Global.getVar(\"LANG\")))\r\n    self.UI.hide(pages[pageIndex - 1].id)\r\n    self.UI.show(pages[pageIndex].id)\r\n\r\n    if pageIndex == #pages then\r\n        mainButton = \"START_GAME\"\r\n        self.UI.setAttribute(\"mainBtn\", \"onClick\", \"setupChapter\")\r\n        self.UI.setAttribute(\"mainBtnText\", \"text\", loc.get(mainButton, Global.getVar(\"LANG\")))\r\n    end\r\n    if pageIndex == 2 then\r\n        self.UI.show(\"backBtn\")\r\n    end\r\nend\r\n\r\nfunction prevPage(player, input)\r\n    if input ~= \"-1\" then return end\r\n\r\n    pageIndex = math.max(1, pageIndex - 1)\r\n\r\n    self.UI.setAttribute(\"setupTitle\", \"text\", loc.get(pages[pageIndex].title, Global.getVar(\"LANG\")))\r\n    self.UI.hide(pages[pageIndex + 1].id)\r\n    self.UI.show(pages[pageIndex].id)\r\n\r\n    if pageIndex < #pages then\r\n        mainButton = \"CONFIRM\"\r\n        self.UI.setAttribute(\"mainBtn\", \"onClick\", \"nextPage\")\r\n        self.UI.setAttribute(\"mainBtnText\", \"text\", loc.get(mainButton, Global.getVar(\"LANG\")))\r\n    end\r\n    if pageIndex == 1 then\r\n        self.UI.hide(\"backBtn\")\r\n    end\r\nend\r\n\r\nfunction setupChapter(color, input)\r\n    if input ~= \"-1\" then return end\r\n\r\n    destroySelector()\r\n    hideSetup()\r\n\r\n    Global.UI.show(\"switchHUD\")\r\n    Global.UI.show(\"HUD\")\r\n\r\n    Global.setTable(\"game\", {chapterCount = 1,\r\n        currentPlayer = 1,\r\n        shire = setup[\"shire\"],\r\n        grond = setup[\"grond\"],\r\n        allies = setup[\"allies\"],\r\n        sfx = setup[\"sfx\"],\r\n        winner = \"\",\r\n        condition = \"\",\r\n        startTime = os.time(),\r\n    })\r\n\r\n    Wait.condition(function()\r\n        MusicPlayer.repeat_track = true\r\n        MusicPlayer.play()\r\n    end, function() return MusicPlayer.loaded end)\r\n    startLuaCoroutine(Global, \"startNewChapterCoroutine\")\r\nend\r\n\r\nfunction langHover(player, input, lang)\r\n    if not lang then return end\r\n\r\n    self.UI.setAttribute(lang .. \"Label\", \"color\", \"#FAC51C\")\r\n    self.UI.setAttribute(lang, \"color\", \"rgba(0, 0, 0, 0.3)\")\r\nend\r\n\r\nfunction langUnhover(player, input, lang)\r\n    if not lang then return end\r\n\r\n    self.UI.setAttribute(lang .. \"Label\", \"color\", \"White\")\r\n    self.UI.setAttribute(lang, \"color\", \"\")\r\nend\r\n\r\nfunction showLanguageList()\r\n    if langLoading then return end\r\n\r\n    local lang = Global.getVar(\"LANG\")\r\n    self.UI.hide(\"setup\")\r\n    self.UI.show(\"languageList\")\r\n    --self.UI.setAttribute(\"mainBtnText\", \"text\", loc.get(\"CONFIRM\", lang))\r\nend\r\n\r\nfunction selectLanguage(player, button, lang)\r\n    if button ~= \"-1\" or lang == selectedLang then return end\r\n\r\n    -- Update previous selected language UI\r\n    self.UI.setAttribute(selectedLang, \"color\", \"\")\r\n    self.UI.setAttribute(selectedLang .. \"Label\", \"color\", \"White\")\r\n    self.UI.setClass(selectedLang, \"langBtn\")\r\n\r\n    -- Update new selected language UI\r\n    self.UI.setAttribute(lang, \"color\", \"White\")\r\n    self.UI.setAttribute(lang .. \"Label\", \"color\", \"#FAC51C\")\r\n    self.UI.setClass(lang, \"currentLangBtn\")\r\n\r\n    selectedLang = lang\r\nend\r\n\r\nfunction confirmLanguage(player, button)\r\n    if button ~= \"-1\" then return end\r\n\r\n    self.UI.hide(\"languageList\")\r\n    self.UI.show(\"setup\")\r\n    setLanguage(selectedLang)\r\nend\r\n\r\n-- Update UI text with localized strings based on the language\r\nfunction updateUIText(lang)\r\n    -- Main menu UI elements\r\n    self.UI.setAttribute(\"sfxText\", \"text\", string.format(\"%s: %s\", loc.get(\"settings.sfx\", lang), (setup.sfx and \"ON\" or \"OFF\")))\r\n    self.UI.setAttribute(\"setupTitle\", \"text\", loc.get(pages[pageIndex].title, lang) .. \":\")\r\n    self.UI.setAttribute(\"shireLabel\", \"text\", loc.get(\"landmarks.The Shire\", lang))\r\n    self.UI.setAttribute(\"grondLabel\", \"text\", loc.get(\"landmarks.Grond\", lang))\r\n    self.UI.setAttribute(\"alliesLabel\", \"text\", loc.get(\"ALLIES\", lang))\r\n    self.UI.setAttribute(\"mainBtnText\", \"text\", loc.get(mainButton, lang))\r\n\r\n    -- Language selection UI elements\r\n    self.UI.setAttribute(\"langTitle\", \"text\", loc.get(\"LANGUAGE\", lang) .. \":\")\r\n    self.UI.setAttribute(\"langBtnText\", \"text\", loc.get(\"CONFIRM\", lang))\r\n    self.UI.setAttribute(\"langIcon\", \"sprite\", lang .. \"_icon\")\r\n\r\n    -- Statistics and leaderboard UI elements\r\n    self.UI.setAttribute(\"leaderboardTitle\", \"text\", loc.get(\"LEADERBOARD\", lang))\r\n    self.UI.setAttribute(\"sendStatsBtn\", \"text\", loc.get(\"SEND_STATS\", lang))\r\n    self.UI.setAttribute(\"noThanksText\", \"text\", loc.get(\"NO_THANKS\", lang))\r\n\r\n    -- Global UI elements\r\n    Global.UI.setAttribute(\"endTurnText\", \"text\", loc.get(\"END_TURN\", lang))\r\nend\r\n\r\nlocal function setCustomImageSource(target, imageUrl)\r\n    if not target or not target[\"CustomImage\"] or not imageUrl then return end\r\n\r\n    target[\"CustomImage\"].ImageURL = imageUrl\r\n    target[\"CustomImage\"].ImageSecondaryURL = imageUrl\r\nend\r\n\r\nlocal function setObjectAndStateNames(data, name)\r\n    if not name then return end\r\n\r\n    data.Nickname = name\r\n\r\n    local states = data[\"States\"]\r\n    if not states then return end\r\n\r\n    for _, state in pairs(states) do\r\n        state.Nickname = name\r\n    end\r\nend\r\n\r\nlocal function replaceObjectFromData(object, data, name)\r\n    object.destruct()\r\n\r\n    local newObject = spawnObjectData({data = data})\r\n    if name then\r\n        newObject.setName(name)\r\n    end\r\n\r\n    return newObject\r\nend\r\n\r\nfunction updateSources(lang)\r\n    local defaultLang = loc.default or \"en\"\r\n    local helpsheetSources = loc.get(\"sources.HELPSHEET\", lang)\r\n    local helpsheetName = loc.get(\"HELPSHEET\", lang)\r\n    local raceEffectsName = loc.get(\"RACE_EFFECTS\", lang)\r\n    local alliesSheetSources = loc.get(\"sources.ALLIES_SHEET\", lang)\r\n    local alliesSheetNames = loc.get(\"ALLIES_SHEET\", lang)\r\n    local defaultAlliesSheetSources = loc.get(\"sources.ALLIES_SHEET\", defaultLang)\r\n    local defaultAlliesSheetNames = loc.get(\"ALLIES_SHEET\", defaultLang)\r\n    local rulesSource = loc.get(\"sources.RULES\", lang)\r\n    local alliesRulesSource = loc.get(\"sources.ALLIES_RULES\", lang)\r\n\r\n    -- Update helpsheets for the new language\r\n    local helpsheets = getObjectsWithTag(\"Helpsheet\")\r\n    for _, helpsheet in ipairs(helpsheets) do\r\n        local data = helpsheet.getData()\r\n        local currentStateId = helpsheet.getStateId()\r\n        local otherStateId = currentStateId == 1 and 2 or 1\r\n        local otherState = data[\"States\"] and data[\"States\"][otherStateId]\r\n\r\n        -- Update image URLs for both states\r\n        setCustomImageSource(data, helpsheetSources[currentStateId])\r\n        setCustomImageSource(otherState, helpsheetSources[otherStateId])\r\n\r\n        if otherState then\r\n            otherState.Nickname = raceEffectsName\r\n        end\r\n\r\n        -- Replace the helpsheet with updated version\r\n        helpsheet = replaceObjectFromData(helpsheet, data, helpsheetName)\r\n    end\r\n\r\n    -- Update allies player aid for the new language\r\n    local alliesSheets = getObjectsWithTag(\"Allies Sheet\")\r\n    for _, sheet in ipairs(alliesSheets) do\r\n        local data = sheet.getData()\r\n        local index = sheet.getStateId()\r\n        local faction = sheet.getGMNotes()\r\n        local sheetSources = alliesSheetSources[faction] or defaultAlliesSheetSources[faction]\r\n        local sheetName = alliesSheetNames[faction] or defaultAlliesSheetNames[faction] or \"Allies Sheet\"\r\n        local states = data[\"States\"] or {}\r\n\r\n        setObjectAndStateNames(data, sheetName)\r\n\r\n        if sheetSources and sheetSources[index] then\r\n            setCustomImageSource(data, sheetSources[index])\r\n\r\n            for stateId, imageUrl in ipairs(sheetSources) do\r\n                if stateId ~= index and states[stateId] then\r\n                    setCustomImageSource(states[stateId], imageUrl)\r\n                end\r\n            end\r\n        end\r\n\r\n        -- Replace the sheet with updated version\r\n        sheet = replaceObjectFromData(sheet, data, sheetName)\r\n    end\r\n\r\n    -- Update rules PDF for the new language\r\n    if rules then\r\n        local data = rules.getData()\r\n        if data[\"CustomPDF\"].PDFUrl ~= rulesSource then\r\n            data[\"CustomPDF\"].PDFUrl = rulesSource\r\n            rules = replaceObjectFromData(rules, data, loc.get(\"RULES\", lang))\r\n        end\r\n    end\r\n    if alliesRules then\r\n        local data = alliesRules.getData()\r\n        if data[\"CustomPDF\"].PDFUrl ~= alliesRulesSource then\r\n            data[\"CustomPDF\"].PDFUrl = alliesRulesSource\r\n            alliesRules = replaceObjectFromData(alliesRules, data, loc.get(\"ALLIES_RULES\", lang))\r\n        end\r\n    end\r\nend\r\n\r\nfunction setLanguage(lang)\r\n    if lang == Global.getVar(\"LANG\") or langLoading then return end\r\n\r\n    -- Validate language support\r\n    if not loc.isSupported(lang) then\r\n        printToAll(\"Language \" .. lang .. \" is not supported\", colors[\"Red\"])\r\n        return\r\n    end\r\n\r\n    langLoading = true\r\n\r\n    -- Update all UI text elements\r\n    updateUIText(lang)\r\n\r\n    -- Set global language variable\r\n    Global.setVar(\"LANG\", lang)\r\n\r\n    -- Update rules, helpsheet sources\r\n    updateSources(lang)\r\n\r\n    Wait.condition(function ()\r\n        langLoading = false\r\n        broadcastToAll(\"[i]\" .. loc.get(\"LANG_CHANGED\", lang) .. \"[/i]\", {r=0.75, g=0.75, b=0.75})\r\n    end, function()\r\n        return not (rules and rules.loading_custom) and not self.UI.loading\r\n    end)\r\nend\r\n\r\nfunction changeLanguage(lang)\r\n    if not loc.isSupported(lang) then\r\n        return false, \"Language not available\"\r\n    end\r\n\r\n    setLanguage(lang)\r\n    return true\r\nend\r\n\r\nfunction showStats()\r\n    self.UI.show(\"gameOver\")\r\n    local pos = self.getPosition()\r\n    Wait.time(function ()\r\n        self.setPositionSmooth({pos[1], 1.8, pos[3]}, false, false)\r\n    end, 0.5)\r\nend\r\n\r\nfunction updateStatsComment(player, comment_)\r\n    comment = comment_\r\nend\r\n\r\nfunction sendStats()\r\n    if #getSeatedPlayers() < 2 then\r\n        broadcastToAll(\"Stats not sent, not all players at the table\", \"Red\")\r\n        return\r\n    end\r\n\r\n    local stats = require(\"stats\")\r\n    if not stats.send(comment) then return end\r\n\r\n    self.destruct()\r\n    Global.call(\"setChapterCardsLock\", false)\r\nend\r\n\r\nfunction hideSetup()\r\n    self.UI.hide(\"setup\")\r\n    Wait.time(function ()\r\n        self.setPositionSmooth(self.getPosition() - Vector(0, 4.7, 0), false, false)\r\n    end, 0.3)\r\nend\r\n\r\nfunction destroySelector()\r\n    --local selector = getObjectsWithTag(\"Side Selector\")\r\n    local selector = getObjectFromGUID(SELECTOR_GUID)\r\n    if not selector or selector == nil then return end\r\n    selector.destruct()\r\nend\r\n\r\nfunction closeStats()\r\n    self.destruct()\r\n\r\n    Global.call(\"setChapterCardsLock\", false)\r\nend\r\n\r\nfunction switchOption(player, opt)\r\n    local lang = Global.getVar(\"LANG\")\r\n    local btnId = opt .. \"Text\"\r\n    if setup[opt] then\r\n        setup[opt] = false\r\n        self.UI.setAttribute(btnId, \"text\", string.format(\"%s: OFF\", loc.get(\"settings.\" .. opt, lang)))\r\n    else\r\n        setup[opt] = true\r\n        self.UI.setAttribute(btnId, \"text\", string.format(\"%s: ON\", loc.get(\"settings.\" .. opt, lang)))\r\n    end\r\nend\r\n\r\nfunction switchExpansion(player, name)\r\n    local btnId = name .. \"Btn\"\r\n    if setup[name] then\r\n        setup[name] = false\r\n        self.UI.setAttribute(btnId, \"sprite\", name .. \"_disabled\")\r\n    else\r\n        setup[name] = true\r\n        self.UI.setAttribute(btnId, \"sprite\", name)\r\n    end\r\nend\r\n",
+  "LuaScriptState": "",
+  "XmlUI": "<Defaults> \r\n    <Text class=\"title\" font=\"Fonts/Ringbearer\" fontSize=\"500\" color=\"White\" outline=\"Black\" outlineSize=\"12\"/>\r\n    <Text class=\"btnText\" font=\"Fonts/Ringbearer\" fontStyle=\"Bold\" fontSize=\"400\" color=\"#FAC51C\" outline=\"Black\" outlineSize=\"10\"/>\r\n    <Text class=\"anironLabel\" shadow=\"rgba(0 0 0 0.6)\" shadowDistance=\"20 -20\" offsetXY=\"0 -1500\" fontSize=\"240\" color=\"White\" font=\"Aniron\"/>\r\n    <Text class=\"langName\" color=\"White\" shadow=\"rgba(0 0 0 0.6)\" shadowDistance=\"20 -20\" fontSize=\"240\" font=\"Aniron\"/>\r\n    <Button class=\"switchTileBtn\" width=\"2400\" height=\"2400\"/>\r\n    <Button class=\"mainBtn\" width=\"5000\" height=\"1953\" sprite=\"MainButton\"/>\r\n    <Button class=\"langBtn\" padding=\"300 300 0 0\" iconWidth=\"400\" width=\"3200\" height=\"680\" color=\"\" onClick=\"selectLanguage()\" onMouseEnter=\"langHover()\" onMouseExit=\"langUnhover()\"/>\r\n    <Button class=\"currentLangBtn\" width=\"3200\" height=\"680\" padding=\"300 300 0 0\" iconWidth=\"400\" color=\"White\" sprite=\"FrameSelected\"/>\r\n    <Image class=\"logo\" scale=\"3 3\" width=\"1500\" height=\"1000\"/>\r\n    <HorizontalLayout class=\"contentList\" height=\"500\" showAnimation=\"FadeIn\" hideAnimation=\"FadeOut\"/>\r\n</Defaults>\r\n\r\n<Panel color=\"rgba(0 0 0 0.2)\" scale=\"0.02 0.02\" position=\"0 0 -12\" rotation=\"0 0 180\">\r\n    <Panel id=\"setup\" active=\"true\" showAnimation=\"FadeIn\" hideAnimation=\"FadeOut\">\r\n        <Panel active=\"true\">\r\n            <Button offsetXY=\"-200 -140\" width=\"1600\" height=\"750\" sprite=\"RectButton\" rectAlignment=\"UpperRight\" onClick=\"switchOption(sfx)\">\r\n                <Text id=\"sfxText\" class=\"btnText\" fontSize=\"200\">SFX: ON</Text>\r\n            </Button>\r\n        </Panel>\r\n        <Panel>\r\n            <Button offsetXY=\"-1800 -140\" width=\"1000\" height=\"750\" sprite=\"RectButton\" rectAlignment=\"UpperRight\" onClick=\"showLanguageList\">\r\n                <Image id=\"langIcon\" width=\"400\" sprite=\"en_icon\" preserveAspect=\"true\"/>\r\n            </Button>\r\n        </Panel>\r\n        <Panel>\r\n            <Button id=\"backBtn\" active=\"false\" offsetXY=\"200 -140\" onClick=\"prevPage\" showAnimation=\"FadeIn\" hideAnimation=\"FadeOut\" animationDuration=\"0.15\" width=\"1200\" height=\"750\" sprite=\"RectButton\" rectAlignment=\"UpperLeft\">\r\n                <Text class=\"btnText\" fontSize=\"500\">←</Text>\r\n            </Button>\r\n        </Panel>\r\n        <Panel offsetXY=\"0 -1000\" height=\"800\" color=\"rgba(0 0 0 0.66)\" rectAlignment=\"UpperCenter\">\r\n            <Text id=\"setupTitle\" class=\"title\">Promo Tiles:</Text>\r\n        </Panel>\r\n        <VerticalLayout padding=\"2000 2000 1800 1000\" childAlignment=\"UpperCenter\">\r\n        <Panel>\r\n            <HorizontalLayout id=\"promoTiles\" class=\"contentList\">\r\n                <Panel>\r\n                    <Button id=\"shireBtn\" class=\"switchTileBtn\" sprite=\"shire\" onClick=\"switchExpansion(shire)\"/>\r\n                    <Text id=\"shireLabel\" class=\"anironLabel\" text=\"The Shire\"/>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"grondBtn\" class=\"switchTileBtn\" sprite=\"grond\" onClick=\"switchExpansion(grond)\"/>\r\n                    <Text id=\"grondLabel\" class=\"anironLabel\" text=\"Grond\"/>\r\n                </Panel>\r\n            </HorizontalLayout>\r\n            <HorizontalLayout id=\"expansions\" active=\"false\" class=\"contentList\">\r\n                <Panel>\r\n                    <Button id=\"alliesBtn\" class=\"switchTileBtn\" sprite=\"allies_disabled\" onClick=\"switchExpansion(allies)\"/>\r\n                    <Text id=\"alliesLabel\" class=\"anironLabel\" text=\"Allies\"/>\r\n                </Panel>\r\n            </HorizontalLayout>\r\n        </Panel>\r\n        <Panel>\r\n            <Button id=\"mainBtn\" class=\"mainBtn\" offsetXY=\"0 -500\" onClick=\"nextPage\">\r\n                <Text id=\"mainBtnText\" class=\"btnText\">Confirm</Text>\r\n            </Button>\r\n        </Panel>\r\n        </VerticalLayout>\r\n    </Panel>\r\n\r\n    <Panel id=\"languageList\" active=\"false\" hideAnimation=\"FadeOut\" showAnimation=\"SlideIn_Right\" showAnimationDuration=\"1\">\r\n        <Panel offsetXY=\"0 -1000\" height=\"800\" color=\"rgba(0 0 0 0.66)\" rectAlignment=\"UpperCenter\">\r\n            <Text id=\"langTitle\" class=\"title\">Language:</Text>\r\n        </Panel>\r\n        <Panel padding=\"2000 2000 1800 2380\" childAlignment=\"UpperCenter\">\r\n        <VerticalLayout spacing=\"400\" childAlignment=\"UpperCenter\">\r\n        <Panel padding=\"0 0 400 0\">\r\n            <HorizontalLayout spacing=\"1200\">\r\n            <VerticalLayout>\r\n                <Panel>\r\n                    <Button id=\"en\" icon=\"en_icon\" class=\"currentLangBtn\" text=\"English\">\r\n                        <Text id=\"enLabel\" color=\"#FAC51C\" class=\"langName\">English</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"ua\" icon=\"ua_icon\" class=\"langBtn\" text=\"Українська\">\r\n                        <Text id=\"uaLabel\" class=\"langName\">Українська</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"fr\" icon=\"fr_icon\" class=\"langBtn\" text=\"Français\">\r\n                        <Text id=\"frLabel\" class=\"langName\">Français</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"it\" icon=\"it_icon\" class=\"langBtn\" text=\"Italiano\">\r\n                        <Text id=\"itLabel\" class=\"langName\">Italiano</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel> \r\n                    <Button id=\"ja\" icon=\"ja_icon\" class=\"langBtn\" text=\"日本語\">\r\n                        <Text id=\"jaLabel\" class=\"langName\">日本語</Text>\r\n                    </Button>\r\n                </Panel>\r\n            </VerticalLayout>\r\n            <VerticalLayout>\r\n                <Panel>\r\n                    <Button id=\"de\" icon=\"de_icon\" class=\"langBtn\" text=\"Deutsch\">\r\n                        <Text id=\"deLabel\" class=\"langName\">Deutsch</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel> \r\n                    <Button id=\"pl\" icon=\"pl_icon\" class=\"langBtn\" text=\"Polski\">\r\n                        <Text id=\"plLabel\" class=\"langName\">Polski</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"es\" icon=\"es_icon\" class=\"langBtn\" text=\"Español\">\r\n                        <Text id=\"esLabel\" class=\"langName\">Español</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"nl\" icon=\"nl_icon\" class=\"langBtn\" text=\"Nederlands\">\r\n                        <Text id=\"nlLabel\" class=\"langName\">Nederlands</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"ko\" icon=\"ko_icon\" class=\"langBtn\" text=\"한국어\">\r\n                        <Text id=\"koLabel\" class=\"langName\">한국어</Text>\r\n                    </Button>\r\n                </Panel>\r\n            </VerticalLayout>\r\n            </HorizontalLayout>\r\n        </Panel>\r\n        <Panel>\r\n            <Button id=\"langBtn\" class=\"mainBtn\" offsetXY=\"0 -500\" onClick=\"confirmLanguage()\">\r\n                <Text id=\"langBtnText\" class=\"btnText\">Confirm</Text>\r\n            </Button>\r\n        </Panel>\r\n        </VerticalLayout>\r\n        </Panel>\r\n    </Panel>    \r\n\r\n    <Panel id=\"gameOver\" active=\"false\" hideAnimation=\"FadeOut\" showAnimation=\"FadeIn\">\r\n        <Image color=\"rgba(0, 0, 0, 0)\"/>\r\n        <Panel offsetXY=\"0 -1000\" height=\"800\" color=\"rgba(0 0 0 0.66)\" rectAlignment=\"UpperCenter\">\r\n            <Text id=\"leaderboardTitle\" class=\"title\">Leaderbord</Text>\r\n        </Panel>\r\n        <VerticalLayout padding=\"2000 2000 2500 2500\" childAlignment=\"UpperCenter\">\r\n            <Panel>\r\n                <InputField id=\"comment\" onEndEdit=\"updateStatsComment\" width=\"6800\" height=\"2000\" caretWidth=\"32\" lineType=\"MultiLineSubmit\" fontSize=\"280\" selectionColor=\"#FAC51C\" colors=\"rgba(0,0,0,0.8)|rgba(0,0,0,0.8)|rgba(0,0,0,0.8)|rgba(0,0,0,0.4)\" font=\"Aniron\" textColor=\"White\" placeholder=\"(Optional comment)\" characterLimit=\"60\"/>\r\n            </Panel>\r\n            <Panel>\r\n                <Button class=\"mainBtn\" onClick=\"sendStats\">\r\n                    <Text id=\"sendStatsBtn\" class=\"btnText\">Send Stats</Text>\r\n                </Button>\r\n            </Panel>\r\n        </VerticalLayout>\r\n        <Panel>\r\n            <Button width=\"2200\" height=\"500\" color=\"rgba(0,0,0,0)\" offsetXY=\"0 -2500\" onClick=\"closeStats\">\r\n                <Text id=\"noThanksText\" class=\"anironLabel\" color=\"rgba(0.9,0.9,0.9, 0.7)\" fontSize=\"200\" fontStyle=\"Italic\" >No, thanks</Text>\r\n            </Button>\r\n        </Panel>\r\n    </Panel>\r\n</Panel>\r\n",
+  "CustomUIAssets": [
+    {
+      "Type": 1,
+      "Name": "Fonts",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/11738112315264946459/8F0CF28263EFA2C2E588B2609C0AFBA8F12B032F/"
+    },
+    {
+      "Type": 0,
+      "Name": "shire",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214480738763/029B206D55E4A2870B1127DFAA508FCE1B0964BA/"
+    },
+    {
+      "Type": 0,
+      "Name": "grond",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214480737503/61F31E502E5C4E2038298017AD24DA840C7B8F94/"
+    },
+    {
+      "Type": 0,
+      "Name": "Logo",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214478891207/946A64B69E5FB2BE161A4AB9AB06C5FD63E7C518/"
+    },
+    {
+      "Type": 0,
+      "Name": "MainButton",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214479702636/454491B2F394916F27F60872A9D0A5629CFDBBBE/"
+    },
+    {
+      "Type": 0,
+      "Name": "CrossIcon",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214480238382/131C668B569B43B13B7B2FACA5D6D0441797ED7E/"
+    },
+    {
+      "Type": 0,
+      "Name": "TickIcon",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214480239935/0CC70C6BA49FF244DB5B88EA48A305704FA69517/"
+    },
+    {
+      "Type": 0,
+      "Name": "grond_disabled",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/43454214481065598/C3271AE8880B37ECC51C40EA525FD647190DA9ED/"
+    },
+    {
+      "Type": 0,
+      "Name": "shire_disabled",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/12510464374681616597/49B50045AC577D568DE981B1F2062BAEAC0E3475/"
+    },
+    {
+      "Type": 0,
+      "Name": "allies_soon",
+      "URL": "https://i.imgur.com/XxA0U1e.png"
+    },
+    {
+      "Type": 0,
+      "Name": "RectButton",
+      "URL": "https://i.imgur.com/EWKgly6.png"
+    },
+    {
+      "Type": 0,
+      "Name": "en_icon",
+      "URL": "https://i.imgur.com/qt5s1iD.png"
+    },
+    {
+      "Type": 0,
+      "Name": "ua_icon",
+      "URL": "https://i.imgur.com/2pJzyBO.png"
+    },
+    {
+      "Type": 0,
+      "Name": "de_icon",
+      "URL": "https://i.imgur.com/p5ljPFw.png"
+    },
+    {
+      "Type": 0,
+      "Name": "es_icon",
+      "URL": "https://i.imgur.com/Xxy0PHD.png"
+    },
+    {
+      "Type": 0,
+      "Name": "fr_icon",
+      "URL": "https://i.imgur.com/hqQsVGO.png"
+    },
+    {
+      "Type": 0,
+      "Name": "pl_icon",
+      "URL": "https://i.imgur.com/vbOSeya.png"
+    },
+    {
+      "Type": 0,
+      "Name": "it_icon",
+      "URL": "https://i.imgur.com/KPXZusD.png"
+    },
+    {
+      "Type": 0,
+      "Name": "ja_icon",
+      "URL": "https://i.imgur.com/f1nvjPb.png"
+    },
+    {
+      "Type": 0,
+      "Name": "ko_icon",
+      "URL": "https://i.imgur.com/wl6sRLX.png"
+    },
+    {
+      "Type": 0,
+      "Name": "nl_icon",
+      "URL": "https://i.imgur.com/EdOXA7e.png"
+    },
+    {
+      "Type": 0,
+      "Name": "FrameSelected",
+      "URL": "https://i.imgur.com/M8CWC67.png"
+    },
+    {
+      "Type": 0,
+      "Name": "Frame",
+      "URL": "https://i.imgur.com/XFWVnFd.png"
+    },
+    {
+      "Type": 0,
+      "Name": "allies",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/18224252191578332528/80234B00D74758F87B143AFFFF8889EAA512B383/"
+    },
+    {
+      "Type": 0,
+      "Name": "allies_disabled",
+      "URL": "https://steamusercontent-a.akamaihd.net/ugc/18036319572524435940/DE3ECABB2FF520B14FAB2EE16F9A41CB70D014FD/"
+    }
+  ]
+}

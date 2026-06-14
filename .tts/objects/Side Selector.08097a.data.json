@@ -1,0 +1,60 @@
+{
+  "GUID": "08097a",
+  "Name": "Custom_Tile",
+  "Transform": {
+    "posX": -0.000110758519,
+    "posY": 1.70265627,
+    "posZ": -5.330815,
+    "rotX": -0.0000211945553,
+    "rotY": 179.9972,
+    "rotZ": 0.0000267501182,
+    "scaleX": 1,
+    "scaleY": 1,
+    "scaleZ": 1
+  },
+  "Nickname": "Side Selector",
+  "Description": "",
+  "GMNotes": "",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 0.151559711,
+    "g": 0.151559711,
+    "b": 0.151559711
+  },
+  "Tags": [
+    "Side Selector"
+  ],
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": false,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": true,
+  "Autoraise": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "CustomImage": {
+    "ImageURL": "https://i.imgur.com/7sYsy4u.png",
+    "ImageSecondaryURL": "https://i.imgur.com/mmYjueU.png",
+    "ImageScalar": 1,
+    "WidthScale": 0,
+    "CustomTile": {
+      "Type": 2,
+      "Thickness": 0.1,
+      "Stackable": false,
+      "Stretch": true
+    }
+  },
+  "LuaScript": "function onLoad()\r\n    self.setVar(\"originalPosition\", self.getPosition())\r\n\r\n    self.createButton({\r\n        width = 2400,\r\n        height = 2400,\r\n        color = {0, 0, 0, 0},\r\n        click_function = \"flipCoin\",\r\n        function_owner = self,\r\n        tooltip = \"Side Selector\"\r\n    })\r\n    self.createButton({\r\n        width = 2400,\r\n        height = 2400,\r\n        position = {0, 0.3, 0},\r\n        rotation = {0, 0, 180},\r\n        color = {0, 0, 0, 0},\r\n        click_function = \"flipCoin\",\r\n        function_owner = self,\r\n        tooltip = \"Side Selector\"\r\n    })\r\nend\r\n\r\nfunction flipCoin()\r\n    self.setPosition(self.getVar(\"originalPosition\"))\r\n    local side = math.random(0, 1)\r\n    self.setRotation({0, 180 * side, side == 0 and 180 or 0})\r\n    self.setLock(false)\r\n\r\n    local flipForce = math.random(10, 24)\r\n    local torqueForce = math.random(30, 60)\r\n\r\n    -- Random direction for more varied flips\r\n    local torqueDirection = math.random(0,1) > 0.5 and 1 or -1\r\n\r\n    self.addForce(Vector(0, flipForce, 0))\r\n    self.addTorque(Vector(torqueForce * torqueDirection, 0, 0))\r\n\r\n    -- Check when to snap back to position\r\n    Wait.time(function()\r\n        if self.resting then\r\n            -- Determine final side (heads or tails)\r\n            local upVector = self.getTransformUp()\r\n            local isHeads = upVector.y > 0.9\r\n\r\n            -- Snap to clean position\r\n            self.setLock(true)\r\n            self.setPosition(self.getVar(\"originalPosition\"))\r\n\r\n            -- Set to perfect 0° (heads) or 180° (tails) rotation\r\n            if isHeads then\r\n                self.setRotation(self.getVar(\"originalRotation\"))\r\n            else\r\n                self.setRotation({\r\n                    self.getVar(\"originalRotation\").x + 180,\r\n                    self.getVar(\"originalRotation\").y,\r\n                    self.getVar(\"originalRotation\").z\r\n                })\r\n            end\r\n\r\n            self.setLock(false) -- Re-enable physics for next flip\r\n\r\n            local side = isHeads == true and \"Fellowship\" or \"Sauron\"\r\n            printToAll(side .. \" rolled\", 'White')\r\n        else\r\n            -- If not resting, check again in 0.3 seconds\r\n            return 0.3\r\n        end\r\n    end, 1) -- Initial check after 1 second\r\nend",
+  "LuaScriptState": "",
+  "XmlUI": ""
+}

@@ -1,0 +1,63 @@
+{
+  "GUID": "7eaeec",
+  "Name": "Custom_Token_Stack",
+  "Transform": {
+    "posX": -53.36103,
+    "posY": 1.75263429,
+    "posZ": 33.738575,
+    "rotX": 0.0000798429,
+    "rotY": 179.959335,
+    "rotZ": 0.0000424321,
+    "scaleX": 0.325000435,
+    "scaleY": 1,
+    "scaleZ": 0.325000435
+  },
+  "Nickname": "Power Token",
+  "Description": "",
+  "GMNotes": "Power Token",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 1,
+    "g": 1,
+    "b": 1
+  },
+  "Tags": [
+    "Power Token"
+  ],
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": false,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": true,
+  "Autoraise": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "MaterialIndex": -1,
+  "MeshIndex": -1,
+  "Number": 8,
+  "CustomImage": {
+    "ImageURL": "https://i.imgur.com/0gARP8F.png",
+    "ImageSecondaryURL": "",
+    "ImageScalar": 1,
+    "WidthScale": 0,
+    "CustomToken": {
+      "Thickness": 0.1,
+      "MergeDistancePixels": 15,
+      "StandUp": false,
+      "Stackable": true
+    }
+  },
+  "LuaScript": "require(\"power_token\")",
+  "LuaScriptState": "",
+  "XmlUI": ""
+}

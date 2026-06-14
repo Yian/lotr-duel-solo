@@ -1,0 +1,52 @@
+{
+  "GUID": "56735d",
+  "Name": "Custom_Assetbundle",
+  "Transform": {
+    "posX": -5.746661,
+    "posY": 1.77,
+    "posZ": 9.583575,
+    "rotX": 359.966034,
+    "rotY": -0.000009832501,
+    "rotZ": 359.990631,
+    "scaleX": 1,
+    "scaleY": 1,
+    "scaleZ": 1
+  },
+  "Nickname": "Dust Cloud",
+  "Description": "",
+  "GMNotes": "",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 1,
+    "g": 1,
+    "b": 1
+  },
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": true,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": false,
+  "Autoraise": true,
+  "Sticky": true,
+  "Tooltip": false,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "CustomAssetbundle": {
+    "AssetbundleURL": "https://steamusercontent-a.akamaihd.net/ugc/43455482454378419/5708649A9FEA5C04D8443EB6EE8DC994F363BD29/",
+    "AssetbundleSecondaryURL": "",
+    "MaterialIndex": 3,
+    "TypeIndex": 4,
+    "LoopingEffectIndex": 0
+  },
+  "LuaScript": "require(\"dust_effect\")",
+  "LuaScriptState": "",
+  "XmlUI": ""
+}

@@ -1,0 +1,79 @@
+{
+  "GUID": "cec60a",
+  "Name": "CardCustom",
+  "Transform": {
+    "posX": -11.4839678,
+    "posY": 1.84349775,
+    "posZ": -2.14996171,
+    "rotX": 0.000852504745,
+    "rotY": 179.984222,
+    "rotZ": 0.00004104242,
+    "scaleX": 0.7133604,
+    "scaleY": 1,
+    "scaleZ": 0.713360846
+  },
+  "Nickname": "Nazgûl Tracker",
+  "Description": "",
+  "GMNotes": "Nazgul",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 0.709803939,
+    "g": 0.709803939,
+    "b": 0.709803939,
+    "a": 0
+  },
+  "Tags": [
+    "Nazgul"
+  ],
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": true,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": true,
+  "Autoraise": false,
+  "Sticky": false,
+  "Tooltip": true,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "CardID": 11300,
+  "SidewaysCard": false,
+  "CustomDeck": {
+    "113": {
+      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/43454848114276539/5C01813D0A95610C7178CCCFE29588DFF4515125/",
+      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/43454848114276539/5C01813D0A95610C7178CCCFE29588DFF4515125/",
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "BackIsHidden": true,
+      "UniqueBack": false,
+      "Type": 0
+    }
+  },
+  "LuaScript": "require(\"nazgul\")",
+  "LuaScriptState": "",
+  "XmlUI": "",
+  "AttachedSnapPoints": [
+    {
+      "Position": {
+        "x": -0.04161888,
+        "y": 0.209325656,
+        "z": 0.7263032
+      },
+      "Rotation": {
+        "x": -0.00000184898749,
+        "y": 359.955475,
+        "z": 0.000003235005
+      },
+      "Tags": [
+        "Power Token"
+      ]
+    }
+  ]
+}

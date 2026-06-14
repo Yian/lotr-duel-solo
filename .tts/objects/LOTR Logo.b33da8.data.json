@@ -1,0 +1,55 @@
+{
+  "GUID": "b33da8",
+  "Name": "Custom_Model",
+  "Transform": {
+    "posX": -0.000888994138,
+    "posY": 1.44575834,
+    "posZ": 31.2536411,
+    "rotX": 0.00000119922117,
+    "rotY": 0.0230050329,
+    "rotZ": 0.0000254661354,
+    "scaleX": 20,
+    "scaleY": 20,
+    "scaleZ": 20
+  },
+  "Nickname": "LOTR Logo",
+  "Description": "",
+  "GMNotes": "",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 1,
+    "g": 1,
+    "b": 1
+  },
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": true,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": false,
+  "Autoraise": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "CustomMesh": {
+    "MeshURL": "https://steamusercontent-a.akamaihd.net/ugc/43453755120754386/4E95650905CF587F0F3F191D1CE12E46B1F7ABB2/",
+    "DiffuseURL": "https://steamusercontent-a.akamaihd.net/ugc/43453755120754822/E80F5C3B5F757E130447C06FD30C7A79D45A84C1/",
+    "NormalURL": "",
+    "ColliderURL": "",
+    "Convex": true,
+    "MaterialIndex": 4,
+    "TypeIndex": 4,
+    "CastShadows": true
+  },
+  "LuaScript": "require(\"non_interactable\")",
+  "LuaScriptState": "",
+  "XmlUI": ""
+}

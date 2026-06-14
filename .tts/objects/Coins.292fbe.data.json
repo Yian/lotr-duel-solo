@@ -1,0 +1,279 @@
+{
+  "GUID": "292fbe",
+  "Name": "Custom_Model_Bag",
+  "Transform": {
+    "posX": -15.800046,
+    "posY": 1.70265031,
+    "posZ": -5.840016,
+    "rotX": 0.000032467,
+    "rotY": 179.999908,
+    "rotZ": -0.00000105103436,
+    "scaleX": 0.62499994,
+    "scaleY": 0.62499994,
+    "scaleZ": 0.62499994
+  },
+  "Nickname": "Coins",
+  "Description": "",
+  "GMNotes": "Fellowship",
+  "AltLookAngle": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "ColorDiffuse": {
+    "r": 1,
+    "g": 1,
+    "b": 1
+  },
+  "Tags": [
+    "Coins"
+  ],
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": true,
+  "Grid": true,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": false,
+  "Autoraise": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "GridProjection": false,
+  "HideWhenFaceDown": false,
+  "Hands": false,
+  "MaterialIndex": -1,
+  "MeshIndex": -1,
+  "CustomMesh": {
+    "MeshURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+    "DiffuseURL": "https://i.imgur.com/uVJjEJM.jpeg",
+    "NormalURL": "",
+    "ColliderURL": "",
+    "Convex": true,
+    "MaterialIndex": 3,
+    "TypeIndex": 6,
+    "CustomShader": {
+      "SpecularColor": {
+        "r": 1,
+        "g": 1,
+        "b": 1
+      },
+      "SpecularIntensity": 0,
+      "SpecularSharpness": 2,
+      "FresnelStrength": 0
+    },
+    "CastShadows": true
+  },
+  "Bag": {
+    "Order": 0
+  },
+  "LuaScript": "require(\"coin_counter\")",
+  "LuaScriptState": "",
+  "XmlUI": "<Defaults> \r\n    <Text class=\"title\" font=\"Fonts/Ringbearer\" fontSize=\"500\" color=\"White\" outline=\"Black\" outlineSize=\"12\"/>\r\n    <Text class=\"btnText\" font=\"Fonts/Ringbearer\" fontStyle=\"Bold\" fontSize=\"400\" color=\"#FAC51C\" outline=\"Black\" outlineSize=\"10\"/>\r\n    <Text class=\"anironLabel\" shadow=\"rgba(0 0 0 0.6)\" shadowDistance=\"20 -20\" offsetXY=\"0 -1500\" fontSize=\"240\" color=\"White\" font=\"Aniron\"/>\r\n    <Text class=\"langName\" color=\"White\" shadow=\"rgba(0 0 0 0.6)\" shadowDistance=\"20 -20\" fontSize=\"240\" font=\"Aniron\"/>\r\n    <Button class=\"switchTileBtn\" width=\"2400\" height=\"2400\"/>\r\n    <Button class=\"mainBtn\" width=\"5000\" height=\"1953\" sprite=\"MainButton\"/>\r\n    <Button class=\"langBtn\" padding=\"300 300 0 0\" iconWidth=\"400\" width=\"3200\" height=\"680\" color=\"\" onClick=\"selectLanguage()\" onMouseEnter=\"langHover()\" onMouseExit=\"langUnhover()\"/>\r\n    <Button class=\"currentLangBtn\" width=\"3200\" height=\"680\" padding=\"300 300 0 0\" iconWidth=\"400\" color=\"White\" sprite=\"FrameSelected\"/>\r\n    <Image class=\"logo\" scale=\"3 3\" width=\"1500\" height=\"1000\"/>\r\n    <HorizontalLayout class=\"contentList\" height=\"500\" showAnimation=\"FadeIn\" hideAnimation=\"FadeOut\"/>\r\n</Defaults>\r\n\r\n<Panel color=\"rgba(0 0 0 0.2)\" scale=\"0.02 0.02\" position=\"0 0 -12\" rotation=\"0 0 180\">\r\n    <Panel id=\"setup\" active=\"true\" showAnimation=\"FadeIn\" hideAnimation=\"FadeOut\">\r\n        <Panel active=\"true\">\r\n            <Button offsetXY=\"-200 -140\" width=\"1600\" height=\"750\" sprite=\"RectButton\" rectAlignment=\"UpperRight\" onClick=\"switchOption(sfx)\">\r\n                <Text id=\"sfxText\" class=\"btnText\" fontSize=\"200\">SFX: ON</Text>\r\n            </Button>\r\n        </Panel>\r\n        <Panel>\r\n            <Button offsetXY=\"-1800 -140\" width=\"1000\" height=\"750\" sprite=\"RectButton\" rectAlignment=\"UpperRight\" onClick=\"showLanguageList\">\r\n                <Image id=\"langIcon\" width=\"400\" sprite=\"en_icon\" preserveAspect=\"true\"/>\r\n            </Button>\r\n        </Panel>\r\n        <Panel>\r\n            <Button id=\"backBtn\" active=\"false\" offsetXY=\"200 -140\" onClick=\"prevPage\" showAnimation=\"FadeIn\" hideAnimation=\"FadeOut\" animationDuration=\"0.15\" width=\"1200\" height=\"750\" sprite=\"RectButton\" rectAlignment=\"UpperLeft\">\r\n                <Text class=\"btnText\" fontSize=\"500\">←</Text>\r\n            </Button>\r\n        </Panel>\r\n        <Panel offsetXY=\"0 -1000\" height=\"800\" color=\"rgba(0 0 0 0.66)\" rectAlignment=\"UpperCenter\">\r\n            <Text id=\"setupTitle\" class=\"title\">Promo Tiles:</Text>\r\n        </Panel>\r\n        <VerticalLayout padding=\"2000 2000 1800 1000\" childAlignment=\"UpperCenter\">\r\n        <Panel>\r\n            <HorizontalLayout id=\"promoTiles\" class=\"contentList\">\r\n                <Panel>\r\n                    <Button id=\"shireBtn\" class=\"switchTileBtn\" sprite=\"shire\" onClick=\"switchExpansion(shire)\"/>\r\n                    <Text id=\"shireLabel\" class=\"anironLabel\" text=\"The Shire\"/>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"grondBtn\" class=\"switchTileBtn\" sprite=\"grond\" onClick=\"switchExpansion(grond)\"/>\r\n                    <Text id=\"grondLabel\" class=\"anironLabel\" text=\"Grond\"/>\r\n                </Panel>\r\n            </HorizontalLayout>\r\n            <HorizontalLayout id=\"expansions\" active=\"false\" class=\"contentList\">\r\n                <Panel>\r\n                    <Button id=\"alliesBtn\" class=\"switchTileBtn\" sprite=\"allies_disabled\" onClick=\"switchExpansion(allies)\"/>\r\n                    <Text id=\"alliesLabel\" class=\"anironLabel\" text=\"Allies\"/>\r\n                </Panel>\r\n            </HorizontalLayout>\r\n        </Panel>\r\n        <Panel>\r\n            <Button id=\"mainBtn\" class=\"mainBtn\" offsetXY=\"0 -500\" onClick=\"nextPage\">\r\n                <Text id=\"mainBtnText\" class=\"btnText\">Confirm</Text>\r\n            </Button>\r\n        </Panel>\r\n        </VerticalLayout>\r\n    </Panel>\r\n\r\n    <Panel id=\"languageList\" active=\"false\" hideAnimation=\"FadeOut\" showAnimation=\"SlideIn_Right\" showAnimationDuration=\"1\">\r\n        <Panel offsetXY=\"0 -1000\" height=\"800\" color=\"rgba(0 0 0 0.66)\" rectAlignment=\"UpperCenter\">\r\n            <Text id=\"langTitle\" class=\"title\">Language:</Text>\r\n        </Panel>\r\n        <Panel padding=\"2000 2000 1800 2380\" childAlignment=\"UpperCenter\">\r\n        <VerticalLayout spacing=\"400\" childAlignment=\"UpperCenter\">\r\n        <Panel padding=\"0 0 400 0\">\r\n            <HorizontalLayout spacing=\"1200\">\r\n            <VerticalLayout>\r\n                <Panel>\r\n                    <Button id=\"en\" icon=\"en_icon\" class=\"currentLangBtn\" text=\"English\">\r\n                        <Text id=\"enLabel\" color=\"#FAC51C\" class=\"langName\">English</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"ua\" icon=\"ua_icon\" class=\"langBtn\" text=\"Українська\">\r\n                        <Text id=\"uaLabel\" class=\"langName\">Українська</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"fr\" icon=\"fr_icon\" class=\"langBtn\" text=\"Français\">\r\n                        <Text id=\"frLabel\" class=\"langName\">Français</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"it\" icon=\"it_icon\" class=\"langBtn\" text=\"Italiano\">\r\n                        <Text id=\"itLabel\" class=\"langName\">Italiano</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel> \r\n                    <Button id=\"ja\" icon=\"ja_icon\" class=\"langBtn\" text=\"日本語\">\r\n                        <Text id=\"jaLabel\" class=\"langName\">日本語</Text>\r\n                    </Button>\r\n                </Panel>\r\n            </VerticalLayout>\r\n            <VerticalLayout>\r\n                <Panel>\r\n                    <Button id=\"de\" icon=\"de_icon\" class=\"langBtn\" text=\"Deutsch\">\r\n                        <Text id=\"deLabel\" class=\"langName\">Deutsch</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel> \r\n                    <Button id=\"pl\" icon=\"pl_icon\" class=\"langBtn\" text=\"Polski\">\r\n                        <Text id=\"plLabel\" class=\"langName\">Polski</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"es\" icon=\"es_icon\" class=\"langBtn\" text=\"Español\">\r\n                        <Text id=\"esLabel\" class=\"langName\">Español</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"nl\" icon=\"nl_icon\" class=\"langBtn\" text=\"Nederlands\">\r\n                        <Text id=\"nlLabel\" class=\"langName\">Nederlands</Text>\r\n                    </Button>\r\n                </Panel>\r\n                <Panel>\r\n                    <Button id=\"ko\" icon=\"ko_icon\" class=\"langBtn\" text=\"한국어\">\r\n                        <Text id=\"koLabel\" class=\"langName\">한국어</Text>\r\n                    </Button>\r\n                </Panel>\r\n            </VerticalLayout>\r\n            </HorizontalLayout>\r\n        </Panel>\r\n        <Panel>\r\n            <Button id=\"langBtn\" class=\"mainBtn\" offsetXY=\"0 -500\" onClick=\"confirmLanguage()\">\r\n                <Text id=\"langBtnText\" class=\"btnText\">Confirm</Text>\r\n            </Button>\r\n        </Panel>\r\n        </VerticalLayout>\r\n        </Panel>\r\n    </Panel>    \r\n\r\n    <Panel id=\"gameOver\" active=\"false\" hideAnimation=\"FadeOut\" showAnimation=\"FadeIn\">\r\n        <Image color=\"rgba(0, 0, 0, 0)\"/>\r\n        <Panel offsetXY=\"0 -1000\" height=\"800\" color=\"rgba(0 0 0 0.66)\" rectAlignment=\"UpperCenter\">\r\n            <Text id=\"leaderboardTitle\" class=\"title\">Leaderbord</Text>\r\n        </Panel>\r\n        <VerticalLayout padding=\"2000 2000 2500 2500\" childAlignment=\"UpperCenter\">\r\n            <Panel>\r\n                <InputField id=\"comment\" onEndEdit=\"updateStatsComment\" width=\"6800\" height=\"2000\" caretWidth=\"32\" lineType=\"MultiLineSubmit\" fontSize=\"280\" selectionColor=\"#FAC51C\" colors=\"rgba(0,0,0,0.8)|rgba(0,0,0,0.8)|rgba(0,0,0,0.8)|rgba(0,0,0,0.4)\" font=\"Aniron\" textColor=\"White\" placeholder=\"(Optional comment)\" characterLimit=\"60\"/>\r\n            </Panel>\r\n            <Panel>\r\n                <Button class=\"mainBtn\" onClick=\"sendStats\">\r\n                    <Text id=\"sendStatsBtn\" class=\"btnText\">Send Stats</Text>\r\n                </Button>\r\n            </Panel>\r\n        </VerticalLayout>\r\n        <Panel>\r\n            <Button width=\"2200\" height=\"500\" color=\"rgba(0,0,0,0)\" offsetXY=\"0 -2500\" onClick=\"closeStats\">\r\n                <Text id=\"noThanksText\" class=\"anironLabel\" color=\"rgba(0.9,0.9,0.9, 0.7)\" fontSize=\"200\" fontStyle=\"Italic\" >No, thanks</Text>\r\n            </Button>\r\n        </Panel>\r\n    </Panel>\r\n</Panel>\r\n",
+  "ContainedObjects": [
+    {
+      "GUID": "ed0e56",
+      "Name": "Custom_Model",
+      "Transform": {
+        "posX": 24.7824764,
+        "posY": 1.05955529,
+        "posZ": 25.16911,
+        "rotX": 0.00002393717,
+        "rotY": 179.992325,
+        "rotZ": -0.0000286034465,
+        "scaleX": 0.25,
+        "scaleY": 0.25,
+        "scaleZ": 0.25
+      },
+      "Nickname": "Coin",
+      "Description": "",
+      "GMNotes": "Coin",
+      "AltLookAngle": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "ColorDiffuse": {
+        "r": 1,
+        "g": 1,
+        "b": 1
+      },
+      "Tags": [
+        "Coins"
+      ],
+      "LayoutGroupSortIndex": 0,
+      "Value": 0,
+      "Locked": false,
+      "Grid": true,
+      "Snap": true,
+      "IgnoreFoW": false,
+      "MeasureMovement": false,
+      "DragSelectable": true,
+      "Autoraise": true,
+      "Sticky": true,
+      "Tooltip": true,
+      "GridProjection": false,
+      "HideWhenFaceDown": false,
+      "Hands": false,
+      "CustomMesh": {
+        "MeshURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+        "DiffuseURL": "https://steamusercontent-a.akamaihd.net/ugc/43453755119248423/D436E15FD624CC8BE03A37400A3F052EB4D410C4/",
+        "NormalURL": "",
+        "ColliderURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+        "Convex": true,
+        "MaterialIndex": 3,
+        "TypeIndex": 0,
+        "CustomShader": {
+          "SpecularColor": {
+            "r": 1,
+            "g": 1,
+            "b": 1
+          },
+          "SpecularIntensity": 0,
+          "SpecularSharpness": 2,
+          "FresnelStrength": 0
+        },
+        "CastShadows": true
+      },
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": ""
+    },
+    {
+      "GUID": "ed0e56",
+      "Name": "Custom_Model",
+      "Transform": {
+        "posX": 24.7824764,
+        "posY": 1.05955529,
+        "posZ": 25.16911,
+        "rotX": 0.00002393717,
+        "rotY": 179.992325,
+        "rotZ": -0.0000286034465,
+        "scaleX": 0.25,
+        "scaleY": 0.25,
+        "scaleZ": 0.25
+      },
+      "Nickname": "Coin",
+      "Description": "",
+      "GMNotes": "Coin",
+      "AltLookAngle": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "ColorDiffuse": {
+        "r": 1,
+        "g": 1,
+        "b": 1
+      },
+      "Tags": [
+        "Coins"
+      ],
+      "LayoutGroupSortIndex": 0,
+      "Value": 0,
+      "Locked": false,
+      "Grid": true,
+      "Snap": true,
+      "IgnoreFoW": false,
+      "MeasureMovement": false,
+      "DragSelectable": true,
+      "Autoraise": true,
+      "Sticky": true,
+      "Tooltip": true,
+      "GridProjection": false,
+      "HideWhenFaceDown": false,
+      "Hands": false,
+      "CustomMesh": {
+        "MeshURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+        "DiffuseURL": "https://steamusercontent-a.akamaihd.net/ugc/43453755119248423/D436E15FD624CC8BE03A37400A3F052EB4D410C4/",
+        "NormalURL": "",
+        "ColliderURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+        "Convex": true,
+        "MaterialIndex": 3,
+        "TypeIndex": 0,
+        "CustomShader": {
+          "SpecularColor": {
+            "r": 1,
+            "g": 1,
+            "b": 1
+          },
+          "SpecularIntensity": 0,
+          "SpecularSharpness": 2,
+          "FresnelStrength": 0
+        },
+        "CastShadows": true
+      },
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": ""
+    },
+    {
+      "GUID": "ed0e56",
+      "Name": "Custom_Model",
+      "Transform": {
+        "posX": 24.7824764,
+        "posY": 1.05955529,
+        "posZ": 25.16911,
+        "rotX": 0.00002393717,
+        "rotY": 179.992325,
+        "rotZ": -0.0000286034465,
+        "scaleX": 0.25,
+        "scaleY": 0.25,
+        "scaleZ": 0.25
+      },
+      "Nickname": "Coin",
+      "Description": "",
+      "GMNotes": "Coin",
+      "AltLookAngle": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "ColorDiffuse": {
+        "r": 1,
+        "g": 1,
+        "b": 1
+      },
+      "Tags": [
+        "Coins"
+      ],
+      "LayoutGroupSortIndex": 0,
+      "Value": 0,
+      "Locked": false,
+      "Grid": true,
+      "Snap": true,
+      "IgnoreFoW": false,
+      "MeasureMovement": false,
+      "DragSelectable": true,
+      "Autoraise": true,
+      "Sticky": true,
+      "Tooltip": true,
+      "GridProjection": false,
+      "HideWhenFaceDown": false,
+      "Hands": false,
+      "CustomMesh": {
+        "MeshURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+        "DiffuseURL": "https://steamusercontent-a.akamaihd.net/ugc/43453755119248423/D436E15FD624CC8BE03A37400A3F052EB4D410C4/",
+        "NormalURL": "",
+        "ColliderURL": "https://steamusercontent-a.akamaihd.net/ugc/43453372150040212/AE4E358DC971E586D6D729A2976022568961DE51/",
+        "Convex": true,
+        "MaterialIndex": 3,
+        "TypeIndex": 0,
+        "CustomShader": {
+          "SpecularColor": {
+            "r": 1,
+            "g": 1,
+            "b": 1
+          },
+          "SpecularIntensity": 0,
+          "SpecularSharpness": 2,
+          "FresnelStrength": 0
+        },
+        "CastShadows": true
+      },
+      "LuaScript": "",
+      "LuaScriptState": "",
+      "XmlUI": ""
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+<Defaults>
+    <Panel class="questBar"/>
+    <Panel class="racePanel" scale="0.18 0.18 0.18" rectAlignment="UpperLeft"/>
+    <Panel class="questPanel" offsetXY="-130 0" width="760" height="240" rectAlignment="MiddleRight"/>
+    <GridLayout class="skillGrid" childAlignment="UpperRight" spacing="0 25" cellSize="180 180" startAxis="Horizontal" constraint="FixedRowCount" constraintCount="5"/>
+    <GridLayout class="raceGrid" offsetXY="600 -32" spacing="8 0" childAlignment="UpperLeft" cellSize="200 200"/>
+    <Text class="skillCount" color="White" font="Ringbearer" fontSize="140" outline="Black" outlineSize="5"/>
+    <Text class="regionsCount" color="White" font="Ringbearer" fontStyle="Bold" fontSize="28"/>
+    <Text class="movesLeftCount" offsetXY="0 -10" outline="#3C0803" outlineSize="5" fontStyle="Bold" color="#FCC91F" font="Ringbearer" fontSize="140"/>
+    <Button class="moveQuest" interactable="false" sprite="ArrowRight" onClick="moveQuestRing"/>
+    <Image class="raceIcon"/>
+    <Image class="skillIcon" tooltipBorderColor="#772115" tooltipBackgroundColor="#0A0402" tooltipTextColor="#FAC51C"/>
+    <Image class="regions" tooltip="Players presence in Middle-earth" tooltipBorderColor="#772115" tooltipBackgroundColor="#0A0402" tooltipTextColor="#FAC51C" preserveAspect="true" scale="0.5 0.5 0.5"/>
+</Defaults>
+
+<Panel id="switchHUD" active="false" offsetXY="-240 -4" width="50" height="50" rectAlignment="UpperRight">
+    <Panel>
+        <Button id="switchHUDBtnFellowship" visibility="Yellow" color="rgba(1 1 1 0.1)" sprite="HideUI" onClick="switchHUDClick(Fellowship)"/>
+    </Panel>
+    
+    <Panel>
+        <Button id="switchHUDBtnSauron" visibility="Red" color="rgba(1 1 1 0.1)" sprite="HideUI" onClick="switchHUDClick(Sauron)"/>
+    </Panel>
+</Panel>
+
+<Panel id="HUD" visibility="Black|Grey|Yellow|Red" showAnimation="FadeIn" animationDuration="0.15" active="false">
+    <Panel id="regionsPanel" offsetXY="0 -50" width="200" height="80" rectAlignment="UpperCenter">
+        <Text id="FellowshipRegions" color="#FFCE00" outline="Black" outlineSize="1" class="regionsCount" offsetXY="-66 0" text="1"/>
+        <Image class="regions" ignoreLayout="true" image="Regions"/>
+        <Text id="SauronRegions" color="Black" outline="#AAAAAA" class="regionsCount" offsetXY="66 0" text="1"/>
+    </Panel>
+
+    <Panel class="questBar" active="true" width="500" height="80" rectAlignment="LowerCenter">
+        <Image image="FellowFill" preserveAspect="true"/>
+        <Panel class="questProgress" width="400" height="20" rectAlignment="MiddleCenter">
+            <Image image="MountDoom" rectAlignment="MiddleRight" width="25" height="24" offsetXY="15 40"/>
+            <Panel id="fellowshipQuest" width="200" height="20" color="#3F2C0E" rectAlignment="MiddleRight">
+                <Image image="Ring" rectAlignment="MiddleLeft" width="25" height="28" offsetXY="-12 40"/>
+            </Panel>
+            <Panel id="sauronQuest" width="0" height="20" color="#282828" rectAlignment="MiddleLeft">
+                <Image image="Nazgul" rectAlignment="MiddleRight" width="25" height="25" offsetXY="15 40"/>
+            </Panel>
+        </Panel>
+        <Image image="QuestBar" preserveAspect="true"/>
+    </Panel>
+
+    <Panel id="raceFellowship" class="racePanel" visibility="Yellow">
+        <GridLayout class="raceGrid">
+            <Image id="FellowshipDwarves" class="raceIcon" image="Dwarves_false" preserveAspect="true"/>
+            <Image id="FellowshipElves" class="raceIcon" image="Elves_false" preserveAspect="true"/>
+            <Image id="FellowshipHobbits" class="raceIcon" image="Hobbits_false" preserveAspect="true"/>
+            <Image id="FellowshipHumans" class="raceIcon" image="Humans_false" preserveAspect="true"/>
+            <Image id="FellowshipEnts" class="raceIcon" image="Ents_false" preserveAspect="true"/>
+            <Image id="FellowshipWizards" class="raceIcon" image="Wizards_false" preserveAspect="true"/>
+            <Image id="FellowshipEagles" class="raceIcon" image="Eagles_false" preserveAspect="true"/>
+        </GridLayout> 
+    </Panel>
+    <Panel id="raceSauron" class="racePanel" visibility="Red">
+        <GridLayout class="raceGrid">
+            <Image id="SauronDwarves" class="raceIcon" image="Dwarves_false" preserveAspect="true"/>
+            <Image id="SauronElves" class="raceIcon" image="Elves_false" preserveAspect="true"/>
+            <Image id="SauronHobbits" class="raceIcon" image="Hobbits_false" preserveAspect="true"/>
+            <Image id="SauronHumans" class="raceIcon" image="Humans_false" preserveAspect="true"/>
+            <Image id="SauronEnts" class="raceIcon" image="Ents_false" preserveAspect="true"/>
+            <Image id="SauronWizards" class="raceIcon" image="Wizards_false" preserveAspect="true"/>
+            <Image id="SauronEagles" class="raceIcon" image="Eagles_false" preserveAspect="true"/>
+        </GridLayout> 
+    </Panel>
+
+    <Panel offsetXY="-12 -100" scale="0.18 0.18 0.18" width="1800" height="2500" rectAlignment="UpperRight" color="rgba(0,0,0,0)">
+        <Panel padding="0 0 60 0" id="skillsFellowship" visibility="Yellow">
+            <GridLayout class="skillGrid">
+                <Text id="FellowshipRuse" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Ruse" image="RuseIcon"/>
+                <Text id="FellowshipStrength" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Strength" image="StrengthIcon"/>
+                <Text id="FellowshipCourage" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Courage" image="CourageIcon"/>
+                <Text id="FellowshipKnowledge" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Knowledge" image="KnowledgeIcon"/>
+                <Text id="FellowshipLeadership" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Leadership" image="LeaderIcon"/>
+            </GridLayout> 
+        </Panel>
+        <Panel padding="0 0 60 0" id="skillsSauron" visibility="Red">
+            <GridLayout class="skillGrid">
+                <Text id="SauronRuse" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Ruse" image="RuseIcon"/>
+                <Text id="SauronStrength" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Strength" image="StrengthIcon"/>
+                <Text id="SauronCourage" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Courage" image="CourageIcon"/>
+                <Text id="SauronKnowledge" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Knowledge" image="KnowledgeIcon"/>
+                <Text id="SauronLeadership" class="skillCount" text="0"/><Image class="skillIcon" tooltip="Leadership" image="LeaderIcon"/>
+            </GridLayout> 
+        </Panel>
+        <Panel id="questPanel" class="questPanel">
+            <HorizontalLayout id="questPanelFellowship" active="false" visibility="Yellow">
+                <Panel>
+                    <Button active="false" sprite="ArrowLeft" onClick="moveQuestRing"/>
+                </Panel>
+                <Panel>
+                    <Image id="questIconFellowship" offsetXY="0 -15" image="Ring" preserveAspect="true" width="200"/>
+                </Panel>
+                <Panel>
+                    <Button id="moveQuestBtnFellowship" class="moveQuest"/>
+                    <Text id="questCounterFellowship" class="movesLeftCount" text=""/>
+                </Panel>
+            </HorizontalLayout>
+
+            <HorizontalLayout id="questPanelSauron" active="false" visibility="Red">
+                <Panel>
+                    <Button active="false" sprite="ArrowLeft" onClick="moveQuestRing"/>
+                </Panel>
+                <Panel>
+                    <Image id="questIconSauron" offsetXY="0 -15" image="Ring" preserveAspect="true" width="200"/>
+                    <Text id="lockCounter" active="false" class="movesLeftCount" color="#EE1D23"  offsetXY="0 -10" text=""/>
+                </Panel>
+                <Panel>
+                    <Button id="moveQuestBtnSauron" class="moveQuest"/>
+                    <Text id="questCounterSauron" class="movesLeftCount" text=""/>
+                </Panel>
+            </HorizontalLayout>
+        </Panel>
+        <Panel id="endTurnButton" active="false" visibility="">
+            <Button offsetXY="0 -350" rectAlignment="MiddleRight" width="1024" height="400" sprite="MainButton" onClick="endTurn">
+                <Text id="endTurnText" font="Ringbearer" fontStyle="Bold" fontSize="100" color="#FAC51C" outline="Black" outlineSize="2">End Turn</Text>
+            </Button>
+        </Panel>
+    </Panel>
+</Panel>
