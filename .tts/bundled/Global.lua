@@ -309,6 +309,9 @@ function startNewChapterCoroutine()
     wait(0.6)
 
     players.turn(players.getColor(game.currentPlayer))
+    if game.solo and players.getColor(game.currentPlayer) == game.botSide then
+        Wait.time(startBotTurn, 2.0)
+    end
     return 1
 end
 
@@ -1106,15 +1109,38 @@ end
 -- CHAPTER CARD SELECTION
 -- ================================================================
 
+local function cardCoversOther(coverObj, otherObj)
+    local coverPos = coverObj.getPosition()
+    local otherPos = otherObj.getPosition()
+    if coverPos.y <= otherPos.y + 0.05 then return false end  -- not above it
+    local bC = coverObj.getBounds()
+    local bO = otherObj.getBounds()
+    local overlapX = math.abs(bC.center.x - bO.center.x) < (bC.size.x + bO.size.x) / 2
+    local overlapZ = math.abs(bC.center.z - bO.center.z) < (bC.size.z + bO.size.z) / 2
+    return overlapX and overlapZ
+end
+
 local function getChapterCards()
     local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
     if not zone then return {} end
-    local cards = {}
+    local faceUp = {}
     for _, obj in ipairs(zone.getObjects()) do
         if obj.type == "Card" and not obj.is_face_down then
             local pos = obj.getPosition()
-            table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
+            table.insert(faceUp, {obj = obj, x = pos.x, name = obj.getName()})
         end
+    end
+    -- Only keep cards not covered by any other face-up card
+    local cards = {}
+    for _, card in ipairs(faceUp) do
+        local covered = false
+        for _, other in ipairs(faceUp) do
+            if other.obj ~= card.obj and cardCoversOther(other.obj, card.obj) then
+                covered = true
+                break
+            end
+        end
+        if not covered then table.insert(cards, card) end
     end
     table.sort(cards, function(a, b) return a.x < b.x end)
     return cards

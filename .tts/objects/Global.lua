@@ -265,6 +265,9 @@ function startNewChapterCoroutine()
     wait(0.6)
 
     players.turn(players.getColor(game.currentPlayer))
+    if game.solo and players.getColor(game.currentPlayer) == game.botSide then
+        Wait.time(startBotTurn, 2.0)
+    end
     return 1
 end
 
