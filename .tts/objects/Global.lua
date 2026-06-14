@@ -329,10 +329,8 @@ end
 
 function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
-    local done = bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
-    if done ~= false then
-        Wait.time(botEndTurn, 1.5)
-    end
+    bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
+    Wait.time(botEndTurn, 1.5)
 end
 
 -- @param player table The player object who clicked the button

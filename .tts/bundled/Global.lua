@@ -373,10 +373,8 @@ end
 
 function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
-    local done = bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
-    if done ~= false then
-        Wait.time(botEndTurn, 1.5)
-    end
+    bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
+    Wait.time(botEndTurn, 1.5)
 end
 
 -- @param player table The player object who clicked the button
@@ -1113,7 +1111,7 @@ local function getChapterCards()
     if not zone then return {} end
     local cards = {}
     for _, obj in ipairs(zone.getObjects()) do
-        if obj.type == "Card" then
+        if obj.type == "Card" and not obj.is_face_down then
             local pos = obj.getPosition()
             table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
         end

@@ -126,7 +126,7 @@ local function getChapterCards()
     if not zone then return {} end
     local cards = {}
     for _, obj in ipairs(zone.getObjects()) do
-        if obj.type == "Card" then
+        if obj.type == "Card" and not obj.is_face_down then
             local pos = obj.getPosition()
             table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
         end
