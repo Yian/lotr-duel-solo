@@ -351,9 +351,32 @@ function setSoloMode(args)
     game.botCharacter = args.character    or game.botCharacter
 end
 
+local function botEndTurn()
+    local color = game.botSide
+    players[color].movesLeft = 0  -- bot doesn't track moves; skip that check
+    players.endTurn(color)
+    cardCache = {}
+    logger.refresh()
+    game.currentPlayer = (game.currentPlayer % 2) + 1
+    local condition, winner = checkVictoryCondition(players[color])
+    if condition then
+        endGame(winner, condition)
+        return
+    end
+    if isChapterEmpty() then
+        game.chapterCount = game.chapterCount + 1
+        startLuaCoroutine(Global, "startNewChapterCoroutine")
+    else
+        players.turn(players.getColor(game.currentPlayer))
+    end
+end
+
 function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
-    bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
+    local done = bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
+    if done ~= false then
+        Wait.time(botEndTurn, 1.5)
+    end
 end
 
 -- @param player table The player object who clicked the button
@@ -1350,7 +1373,7 @@ function bot.takeTurn(botSide, character, chapterCount)
     local charData = SOLO_CHARACTERS[character]
     if not charData then
         msg("Unknown character '" .. tostring(character) .. "'. Type !solo <name> to set one.")
-        return
+        return true
     end
 
     local sideName = botSide == "Red" and "Sauron" or "Fellowship"
@@ -1378,7 +1401,7 @@ function bot.takeTurn(botSide, character, chapterCount)
             msg("LANDMARK: Roll d6 = " .. roll .. " → tile #" .. pick .. " (" .. (available[pick] or "?") .. "). Cost: " .. cost .. " coins.")
         end
         msg("====== BOT TURN END — your turn ======")
-        return
+        return true
     end
 
     -- Step 2: Draw Decision card (flips physical card)
@@ -1386,7 +1409,7 @@ function bot.takeTurn(botSide, character, chapterCount)
     if not decision then
         msg("No Decision cards available. Bot passes.")
         msg("====== BOT TURN END — your turn ======")
-        return
+        return true
     end
     msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
 
@@ -1395,7 +1418,7 @@ function bot.takeTurn(botSide, character, chapterCount)
     if not card then
         msg("No chapter cards in play. Bot passes.")
         msg("====== BOT TURN END — your turn ======")
-        return
+        return true
     end
     msg("PLAY: " .. card.desc)
 
@@ -1413,10 +1436,11 @@ function bot.takeTurn(botSide, character, chapterCount)
     -- Step 6: Repeat turn check (announce only — type !bot to trigger the next turn)
     if charData.repeatSym and decision.repeat_ == charData.repeatSym then
         msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
-        return
+        return false
     end
 
     msg("====== BOT TURN END — your turn ======")
+    return true
 end
 
 -- Serialise state for onSave().

@@ -307,9 +307,32 @@ function setSoloMode(args)
     game.botCharacter = args.character    or game.botCharacter
 end
 
+local function botEndTurn()
+    local color = game.botSide
+    players[color].movesLeft = 0  -- bot doesn't track moves; skip that check
+    players.endTurn(color)
+    cardCache = {}
+    logger.refresh()
+    game.currentPlayer = (game.currentPlayer % 2) + 1
+    local condition, winner = checkVictoryCondition(players[color])
+    if condition then
+        endGame(winner, condition)
+        return
+    end
+    if isChapterEmpty() then
+        game.chapterCount = game.chapterCount + 1
+        startLuaCoroutine(Global, "startNewChapterCoroutine")
+    else
+        players.turn(players.getColor(game.currentPlayer))
+    end
+end
+
 function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
-    bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
+    local done = bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
+    if done ~= false then
+        Wait.time(botEndTurn, 1.5)
+    end
 end
 
 -- @param player table The player object who clicked the button
