@@ -281,19 +281,18 @@ local CHARACTER_MAP = {
     ["eowyns-stew"] = "Eowyn's Stew",
 }
 local CHARACTER_IDS = {"witch-king","galadriel","tom-bombadil","saruman","elrond","smaug","sauron","gandalf","eowyns-stew"}
-local selectedCharBtn = nil  -- currently highlighted character button id (legacy, kept for safety)
+local selectedCharBtn = nil  -- legacy, kept for safety
 
 local CHARACTER_FACE_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633344/94E738CF39B3430EA6B7BDC4CD968FF5E4AAA3BD/"
 local CHARACTER_BACK_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633908/BAC94B7C8E6FB76C87F75A2EC1D83B891F78F878/"
-local CHAR_DECK_ID        = 83  -- matches the sheet's original DeckID in the workshop mod
--- Sheet is 3×3; position 0-8 left-to-right, top-to-bottom, matching CHARACTER_IDS order.
+local CHAR_DECK_ID        = 83
 local CHARACTER_CARD_INDEX = {
     ["witch-king"]   = 0, ["galadriel"]   = 1, ["tom-bombadil"] = 2,
     ["saruman"]      = 3, ["elrond"]      = 4, ["smaug"]        = 5,
     ["sauron"]       = 6, ["gandalf"]     = 7, ["eowyns-stew"]  = 8,
 }
-local charCardObjs        = {}   -- charKey → spawned card object
-local selectedCharCardObj = nil  -- currently raised card
+local charCardObjs        = {}
+local selectedCharCardObj = nil
 
 local soloPage = 0  -- 0=gameMode, 1=sideSelector, 2=characterSelector
 
@@ -396,11 +395,9 @@ end
 function setupChapter(color, input)
     if input ~= "-1" then return end
 
-    -- Store selected character card GUID so bot.spawnDeck() can reposition it
     if selectedCharCardObj then
         Global.setVar("botCharacterCardGUID", selectedCharCardObj.getGUID())
     end
-    -- Destroy all non-selected character cards
     for _, obj in pairs(charCardObjs) do
         if obj ~= selectedCharCardObj then obj.destruct() end
     end
@@ -754,39 +751,7 @@ function selectSide(player, side)
     spawnCharacterCards()
 end
 
-function highlightCharBtn(charName)
-    -- Clear previous highlight
-    if selectedCharBtn then
-        self.UI.setAttribute(selectedCharBtn, "color", "rgba(255,255,255,0.35)")
-    end
-    -- Find the button id for this character name
-    for key, name in pairs(CHARACTER_MAP) do
-        if name == charName then
-            local btnId = "char" .. key:gsub("^%l", string.upper):gsub("%-(%l)", string.upper) .. "Btn"
-            -- Build btn id from key: witch-king→charWitchKingBtn etc.
-            local idMap = {
-                ["witch-king"]   = "charWitchKingBtn",
-                ["galadriel"]    = "charGaladrielBtn",
-                ["tom-bombadil"] = "charTomBtn",
-                ["saruman"]      = "charSarumanBtn",
-                ["elrond"]       = "charElrondBtn",
-                ["smaug"]        = "charSmaugBtn",
-                ["sauron"]       = "charSauronBtn",
-                ["gandalf"]      = "charGandalfBtn",
-                ["eowyns-stew"]  = "charEowynBtn",
-                ["random"]       = "charRandomBtn",
-            }
-            selectedCharBtn = idMap[key]
-            break
-        end
-    end
-    if selectedCharBtn then
-        self.UI.setAttribute(selectedCharBtn, "color", "rgba(250,197,28,0.85)")
-    end
-end
-
 function spawnCharacterCards()
-    -- 3×3 grid centred roughly where the Side Selector sits
     local baseX, baseY, baseZ = 0, 1.8, -5.5
     local colGap, rowGap = 3.2, 4.5
     charCardObjs        = {}
@@ -824,7 +789,6 @@ function spawnCharacterCards()
         })
         charCardObjs[charKey] = obj
     end
-    -- Pre-select the default character after cards finish spawning
     Wait.time(function() selectCharacterFromCard(setup["botCharacter"]) end, 0.6)
 end
 
@@ -840,17 +804,46 @@ function selectCharacterFromCard(charKey)
     if charKey == "random" then
         charKey = CHARACTER_IDS[math.random(#CHARACTER_IDS)]
     end
-    -- Lower previously selected card back to base height
     if selectedCharCardObj and selectedCharCardObj.isValid and selectedCharCardObj.isValid() then
         local p = selectedCharCardObj.getPosition()
         selectedCharCardObj.setPositionSmooth({p.x, 1.8, p.z}, false, false)
     end
     setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
     selectedCharCardObj   = charCardObjs[charKey]
-    -- Raise selected card as visual highlight
     if selectedCharCardObj and selectedCharCardObj.isValid and selectedCharCardObj.isValid() then
         local p = selectedCharCardObj.getPosition()
         selectedCharCardObj.setPositionSmooth({p.x, 2.5, p.z}, false, false)
+    end
+end
+
+function highlightCharBtn(charName)
+    -- Clear previous highlight
+    if selectedCharBtn then
+        self.UI.setAttribute(selectedCharBtn, "color", "rgba(255,255,255,0.35)")
+    end
+    -- Find the button id for this character name
+    for key, name in pairs(CHARACTER_MAP) do
+        if name == charName then
+            local btnId = "char" .. key:gsub("^%l", string.upper):gsub("%-(%l)", string.upper) .. "Btn"
+            -- Build btn id from key: witch-king→charWitchKingBtn etc.
+            local idMap = {
+                ["witch-king"]   = "charWitchKingBtn",
+                ["galadriel"]    = "charGaladrielBtn",
+                ["tom-bombadil"] = "charTomBtn",
+                ["saruman"]      = "charSarumanBtn",
+                ["elrond"]       = "charElrondBtn",
+                ["smaug"]        = "charSmaugBtn",
+                ["sauron"]       = "charSauronBtn",
+                ["gandalf"]      = "charGandalfBtn",
+                ["eowyns-stew"]  = "charEowynBtn",
+                ["random"]       = "charRandomBtn",
+            }
+            selectedCharBtn = idMap[key]
+            break
+        end
+    end
+    if selectedCharBtn then
+        self.UI.setAttribute(selectedCharBtn, "color", "rgba(250,197,28,0.85)")
     end
 end
 
@@ -1014,11 +1007,11 @@ local players = {
             ["Wizards"] = false,
             ["Eagles"] = false
         },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Purple"] = {}, ["Landmark"] = {}},
         movesLeft = 0,
         newRegion = "",
         skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
+        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Purple"] = "f2db0e", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
         coinBag = "292fbe",
         tracker = {guid = "e96f15", posX = "-5.56", offset = 0.837},
         fontColor = "Yellow"
@@ -1057,11 +1050,11 @@ local players = {
             ["The Shire"] = false,
             ["Grond"] = false
         },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Purple"] = {}, ["Landmark"] = {}},
         movesLeft = 0,
         newRegion = "",
         skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
+        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Purple"] = "366560", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
         coinBag = "6f7684",
         tracker = {guid = "cec60a", posX = "-11.48", offset = 0.83},
         fontColor = "Black"
@@ -1371,6 +1364,20 @@ end
 
 function player.getCoinCount(player_)
     return getObjectFromGUID(player_.coinBag).getQuantity()
+end
+
+local COIN_CHEST_GUID = "7406d0"
+
+function player.addCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    for i = 1, n do
+        Wait.time(function()
+            bag.putObject(chest.takeObject())
+        end, (i - 1) * 0.2)
+    end
+    Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
 end
 
 function player.getRacesCount(player_)
