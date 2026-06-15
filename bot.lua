@@ -51,6 +51,9 @@ local REGION_NAMES = {
 
 local CHAPTER_ZONE_GUID = "6f7947"
 
+local DECISION_FACE_URL = "https://steamusercontent-a.akamaihd.net/ugc/20923624575914272/9CEB4F8DA2D2944CE88526C8646C2344B0CBEA4D/"
+local DECISION_BACK_URL = "https://steamusercontent-a.akamaihd.net/ugc/20923624575914708/3B38C270B191798F34356ACE05F6FEFF22035B95/"
+
 -- ================================================================
 -- STATE
 -- ================================================================
@@ -465,15 +468,31 @@ function bot.spawnDeck(botSide)
 
     for stackPos, cardIdx in ipairs(soloDeck) do
         local cardData = DECISION_CARDS[cardIdx]
-        local card = spawnObject({
-            type     = "Notecard",
-            position = {pos.x, pos.y + 0.5 + stackPos * 0.12, pos.z},
-            rotation = {0, 0, 180},  -- face-down
+        local card = spawnObjectData({
+            data = {
+                Name     = "Card",
+                Nickname = "Decision " .. cardIdx,
+                GMNotes  = JSON.encode(cardData),
+                Tags     = {"DecisionCard"},
+                CardID   = 23000 + (cardIdx - 1),
+                CustomDeck = {
+                    ["230"] = {
+                        FaceURL      = DECISION_FACE_URL,
+                        BackURL      = DECISION_BACK_URL,
+                        NumWidth     = 6,
+                        NumHeight    = 2,
+                        BackIsHidden = true,
+                        UniqueBack   = false,
+                        Type         = 0,
+                    }
+                },
+                Transform = {
+                    posX = pos.x, posY = pos.y + 0.5 + stackPos * 0.12, posZ = pos.z,
+                    rotX = 0, rotY = 0, rotZ = 180,
+                    scaleX = 1, scaleY = 1, scaleZ = 1,
+                },
+            }
         })
-        card.setGMNotes(JSON.encode(cardData))
-        card.setName("Decision " .. cardIdx)
-        card.setColorTint({0.35, 0.15, 0.65})
-        card.addTag("DecisionCard")
         physCards[cardIdx] = card
         wait(0.1)
     end
