@@ -398,10 +398,10 @@ function player.addCoins(player_, n)
     if not chest or not bag or n < 1 then return end
     for i = 1, n do
         Wait.time(function()
-            local coin = chest.takeObject({smooth = false, position = bag.getPosition()})
-            if coin then bag.putObject(coin) end
-        end, (i - 1) * 0.15)
+            bag.putObject(chest.takeObject())
+        end, (i - 1) * 0.2)
     end
+    Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
 end
 
 function player.getRacesCount(player_)

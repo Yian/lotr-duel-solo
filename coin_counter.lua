@@ -120,6 +120,10 @@ function removeCoin(player)
     chest.putObject(self.takeObject())
 end
 
+function refreshCounter()
+    updateCounter(self.getQuantity())
+end
+
 function manageCoin(player, index)
     if index == "-1" then 
         addCoin(player)

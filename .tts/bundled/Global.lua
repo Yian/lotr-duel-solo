@@ -1456,6 +1456,22 @@ local function advanceQuestTrack(botSide)
     msg("Quest track advanced.")
 end
 
+local YELLOW_COIN_VALUES = {
+    ["397f1a"] = 2,
+    ["3e8e79"] = 2,
+    ["3b2db8"] = 2,
+    ["c12035"] = 2,
+    ["eb9a35"] = 4,
+    ["c8fb40"] = 3,
+    ["ddaa13"] = 5,
+    ["ed3653"] = 5,
+}
+
+local function getYellowCoinValue(obj)
+    if not obj then return 0 end
+    return YELLOW_COIN_VALUES[obj.getGUID()] or 0
+end
+
 local function announceCardEffect(card, botSide)
     local hint = card.colorHint
     local obj  = card.obj
@@ -1481,14 +1497,12 @@ local function announceCardEffect(card, botSide)
         msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
         msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
     elseif hint == "Yellow" then
-        local desc    = obj and obj.getDescription() or "nil"
-        local coinVal = tonumber(desc) or 0
-
+        local coinVal = getYellowCoinValue(obj)
         if coinVal > 0 then
             players.addCoins(players[botSide], coinVal)
             msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
         else
-            msg("YELLOW card → bot collects coins (set Description on card to automate).")
+            msg("YELLOW card → bot collects coins.")
         end
     elseif hint == "Preferred" then
         if isBlue then
@@ -1501,12 +1515,12 @@ local function announceCardEffect(card, botSide)
             msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
             msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
         elseif isYellow then
-            local coinVal = tonumber(obj and obj.getDescription()) or 0
+            local coinVal = getYellowCoinValue(obj)
             if coinVal > 0 then
                 players.addCoins(players[botSide], coinVal)
                 msg("YELLOW (preferred) card → bot takes " .. coinVal .. " coin(s) from supply.")
             else
-                msg("YELLOW (preferred) card → bot collects coins (set GMNotes on card to automate).")
+                msg("YELLOW (preferred) card → bot collects coins.")
             end
         else
             msg("PREFERRED card — resolve per its actual color.")
@@ -1514,14 +1528,12 @@ local function announceCardEffect(card, botSide)
     else
         -- Fallback: card was picked with no color priority match — derive effect from its actual tags.
         if isYellow then
-            local desc    = obj and obj.getDescription() or "nil"
-            local coinVal = tonumber(desc) or 0
-    
+            local coinVal = getYellowCoinValue(obj)
             if coinVal > 0 then
                 players.addCoins(players[botSide], coinVal)
                 msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
             else
-                msg("YELLOW card → bot collects coins (set Description on card to automate).")
+                msg("YELLOW card → bot collects coins.")
             end
         elseif isBlue then
             advanceQuestTrack(botSide)
@@ -2135,10 +2147,10 @@ function player.addCoins(player_, n)
     if not chest or not bag or n < 1 then return end
     for i = 1, n do
         Wait.time(function()
-            local coin = chest.takeObject({smooth = false, position = bag.getPosition()})
-            if coin then bag.putObject(coin) end
-        end, (i - 1) * 0.15)
+            bag.putObject(chest.takeObject())
+        end, (i - 1) * 0.2)
     end
+    Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
 end
 
 function player.getRacesCount(player_)
