@@ -643,6 +643,17 @@ function bot.spawnDeck(botSide)
     if deck and deck.type == "Deck" then
         deck.shuffle()
     end
+
+    -- Move the selected character card next to the decision deck as a reference
+    local cardGUID = Global.getVar("botCharacterCardGUID")
+    if cardGUID then
+        local charCard = getObjectFromGUID(cardGUID)
+        if charCard then
+            charCard.setPositionSmooth({deckPos.x - 4, deckPos.y, deckPos.z}, false, false)
+            charCard.setRotationSmooth({0, 180, 0}, false, false)
+        end
+        Global.setVar("botCharacterCardGUID", nil)
+    end
 end
 
 -- Full bot turn. Call from startBotTurn() in Global.lua.

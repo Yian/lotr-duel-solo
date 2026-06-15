@@ -281,7 +281,19 @@ local CHARACTER_MAP = {
     ["eowyns-stew"] = "Eowyn's Stew",
 }
 local CHARACTER_IDS = {"witch-king","galadriel","tom-bombadil","saruman","elrond","smaug","sauron","gandalf","eowyns-stew"}
-local selectedCharBtn = nil  -- currently highlighted character button id
+local selectedCharBtn = nil  -- currently highlighted character button id (legacy, kept for safety)
+
+local CHARACTER_FACE_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633344/94E738CF39B3430EA6B7BDC4CD968FF5E4AAA3BD/"
+local CHARACTER_BACK_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633908/BAC94B7C8E6FB76C87F75A2EC1D83B891F78F878/"
+local CHAR_DECK_ID        = 83  -- matches the sheet's original DeckID in the workshop mod
+-- Sheet is 3×3; position 0-8 left-to-right, top-to-bottom, matching CHARACTER_IDS order.
+local CHARACTER_CARD_INDEX = {
+    ["witch-king"]   = 0, ["galadriel"]   = 1, ["tom-bombadil"] = 2,
+    ["saruman"]      = 3, ["elrond"]      = 4, ["smaug"]        = 5,
+    ["sauron"]       = 6, ["gandalf"]     = 7, ["eowyns-stew"]  = 8,
+}
+local charCardObjs        = {}   -- charKey → spawned card object
+local selectedCharCardObj = nil  -- currently raised card
 
 local soloPage = 0  -- 0=gameMode, 1=sideSelector, 2=characterSelector
 
@@ -352,7 +364,7 @@ function prevPage(player, input)
 
     -- Handle solo sub-pages before normal page navigation
     if soloPage == 2 then
-        self.UI.hide("characterSelector")
+        destroyCharacterCards()
         self.UI.show("sideSelector")
         self.UI.setAttribute("setupTitle", "text", "Side:")
         soloPage = 1
@@ -383,6 +395,16 @@ end
 
 function setupChapter(color, input)
     if input ~= "-1" then return end
+
+    -- Store selected character card GUID so bot.spawnDeck() can reposition it
+    if selectedCharCardObj then
+        Global.setVar("botCharacterCardGUID", selectedCharCardObj.getGUID())
+    end
+    -- Destroy all non-selected character cards
+    for _, obj in pairs(charCardObjs) do
+        if obj ~= selectedCharCardObj then obj.destruct() end
+    end
+    charCardObjs = {}
 
     destroySelector()
     hideSetup()
@@ -727,12 +749,9 @@ function selectSide(player, side)
     end
 
     self.UI.hide("sideSelector")
-    self.UI.show("characterSelector")
     self.UI.setAttribute("setupTitle", "text", "Character:")
     soloPage = 2
-
-    -- Pre-highlight default character
-    highlightCharBtn(setup["botCharacter"])
+    spawnCharacterCards()
 end
 
 function highlightCharBtn(charName)
@@ -763,6 +782,75 @@ function highlightCharBtn(charName)
     end
     if selectedCharBtn then
         self.UI.setAttribute(selectedCharBtn, "color", "rgba(250,197,28,0.85)")
+    end
+end
+
+function spawnCharacterCards()
+    -- 3×3 grid centred roughly where the Side Selector sits
+    local baseX, baseY, baseZ = 0, 1.8, -5.5
+    local colGap, rowGap = 3.2, 4.5
+    charCardObjs        = {}
+    selectedCharCardObj = nil
+    for i, charKey in ipairs(CHARACTER_IDS) do
+        local col = (i - 1) % 3
+        local row = math.floor((i - 1) / 3)
+        local x   = baseX + (col - 1) * colGap
+        local z   = baseZ + row * rowGap
+        local pos = CHARACTER_CARD_INDEX[charKey]
+        local obj = spawnObjectData({
+            data = {
+                Name     = "Card",
+                GMNotes  = charKey,
+                Nickname = CHARACTER_MAP[charKey],
+                CardID   = CHAR_DECK_ID * 100 + pos,
+                CustomDeck = {
+                    [tostring(CHAR_DECK_ID)] = {
+                        FaceURL      = CHARACTER_FACE_URL,
+                        BackURL      = CHARACTER_BACK_URL,
+                        NumWidth     = 3,
+                        NumHeight    = 3,
+                        BackIsHidden = true,
+                        UniqueBack   = false,
+                        Type         = 0,
+                    }
+                },
+                LuaScript = "function onClick(clicker) Global.call('onCharacterCardClick', self.getGMNotes()) end",
+                Transform = {
+                    posX = x, posY = baseY, posZ = z,
+                    rotX = 0, rotY = 180, rotZ = 0,
+                    scaleX = 1.5, scaleY = 1, scaleZ = 1.5,
+                },
+            },
+        })
+        charCardObjs[charKey] = obj
+    end
+    -- Pre-select the default character after cards finish spawning
+    Wait.time(function() selectCharacterFromCard(setup["botCharacter"]) end, 0.6)
+end
+
+function destroyCharacterCards()
+    for _, obj in pairs(charCardObjs) do
+        if obj and obj.isValid and obj.isValid() then obj.destruct() end
+    end
+    charCardObjs        = {}
+    selectedCharCardObj = nil
+end
+
+function selectCharacterFromCard(charKey)
+    if charKey == "random" then
+        charKey = CHARACTER_IDS[math.random(#CHARACTER_IDS)]
+    end
+    -- Lower previously selected card back to base height
+    if selectedCharCardObj and selectedCharCardObj.isValid and selectedCharCardObj.isValid() then
+        local p = selectedCharCardObj.getPosition()
+        selectedCharCardObj.setPositionSmooth({p.x, 1.8, p.z}, false, false)
+    end
+    setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
+    selectedCharCardObj   = charCardObjs[charKey]
+    -- Raise selected card as visual highlight
+    if selectedCharCardObj and selectedCharCardObj.isValid and selectedCharCardObj.isValid() then
+        local p = selectedCharCardObj.getPosition()
+        selectedCharCardObj.setPositionSmooth({p.x, 2.5, p.z}, false, false)
     end
 end
 

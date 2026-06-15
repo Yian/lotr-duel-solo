@@ -380,6 +380,12 @@ function startBotTurn()
     Wait.time(botEndTurn, 3.5)  -- 1.5s card reveal pause + 2s chapter card action
 end
 
+-- Bridge: character card objects call this on click; relay to Game Menu for selection.
+function onCharacterCardClick(charKey)
+    local menu = getObjectFromGUID("3d0ee5")
+    if menu then menu.call("selectCharacterFromCard", charKey) end
+end
+
 -- @param player table The player object who clicked the button
 -- @param button string The button ID that was clicked
 function endTurn(player, button)
@@ -1630,6 +1636,17 @@ function bot.spawnDeck(botSide)
     local deck = findPhysDeck()
     if deck and deck.type == "Deck" then
         deck.shuffle()
+    end
+
+    -- Move the selected character card next to the decision deck as a reference
+    local cardGUID = Global.getVar("botCharacterCardGUID")
+    if cardGUID then
+        local charCard = getObjectFromGUID(cardGUID)
+        if charCard then
+            charCard.setPositionSmooth({deckPos.x - 4, deckPos.y, deckPos.z}, false, false)
+            charCard.setRotationSmooth({0, 180, 0}, false, false)
+        end
+        Global.setVar("botCharacterCardGUID", nil)
     end
 end
 
