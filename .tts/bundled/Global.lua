@@ -1109,19 +1109,34 @@ end
 -- CHAPTER CARD SELECTION
 -- ================================================================
 
--- Rows are 3 Z-units apart. Face-up rows always alternate with face-down rows,
--- so face-up rows are always 6+ Z-units apart from each other. Only a face-up card
--- from a mid-game flip can ever cover another face-up card at 3 Z-units distance.
+-- Rows are 3 Z-units apart. Face-up rows alternate with face-down rows.
+-- For all chapters, the bot always takes from the most-negative-Z face-up row:
+-- the table has a fixed south-to-north orientation and all chapters clear south→north.
+local CHAPTER_ROW_SPACING = 3.0
+
 local function getChapterCards()
     local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
     if not zone then return {} end
-    local cards = {}
+    local faceUp = {}
     for _, obj in ipairs(zone.getObjects()) do
         if obj.type == "Card" and not obj.is_face_down then
             local pos = obj.getPosition()
-            table.insert(cards, {obj = obj, x = pos.x, name = obj.getName()})
+            table.insert(faceUp, {obj = obj, x = pos.x, z = pos.z, name = obj.getName()})
         end
     end
+    if #faceUp == 0 then return {} end
+
+    local minZ = faceUp[1].z
+    for _, c in ipairs(faceUp) do
+        if c.z < minZ then minZ = c.z end
+    end
+
+    local HALF = CHAPTER_ROW_SPACING * 0.5
+    local cards = {}
+    for _, c in ipairs(faceUp) do
+        if math.abs(c.z - minZ) < HALF then table.insert(cards, c) end
+    end
+
     table.sort(cards, function(a, b) return a.x < b.x end)
     return cards
 end
@@ -1139,12 +1154,12 @@ local function cardMatchesPriority(obj, priorityColor, preferred)
     end
 end
 
-local function findBotCard(decision, charData)
+local function findBotCard(decision, charData, chapterCount)
     local cards = getChapterCards()
     if #cards == 0 then return nil end
     local names = {}
-    for _, c in ipairs(cards) do names[#names+1] = (c.name ~= "" and c.name or "?") end
-    msg("Available cards: " .. table.concat(names, ", "))
+    for _, c in ipairs(cards) do names[#names+1] = (c.name ~= "" and c.name or "?") .. "(z=" .. string.format("%.1f", c.z) .. ")" end
+    msg("Ch" .. tostring(chapterCount) .. " available: " .. table.concat(names, ", "))
 
     local ordered = {}
     if decision.dir == "LR" then
@@ -1311,17 +1326,31 @@ end
 -- CARD EFFECT ANNOUNCEMENTS
 -- ================================================================
 
+local function advanceQuestTrack(botSide)
+    players.addScore(botSide)
+    msg("Quest track advanced.")
+end
+
 local function announceCardEffect(card, botSide)
     local hint = card.colorHint
+    local obj  = card.obj
+    local isBlue   = obj and obj.hasTag("Blue")
+    local isRed    = obj and obj.hasTag("Red")
+    local isGreen  = obj and obj.hasTag("Green")
+    local isYellow = obj and obj.hasTag("Yellow")
+
     if hint == "Red" then
         msg("RED card → place all available units:")
         advisePlacement(botSide, 2)
     elseif hint == "BlueRed" then
-        msg("BLUE or RED card → advance Quest track. Resolve any track bonuses.")
-        msg("  If BLUE: advance Nazgûl or Frodo+Sam. If RED: place all available units:")
-        advisePlacement(botSide, 2)
+        if isBlue then
+            advanceQuestTrack(botSide)
+        else
+            msg("RED card → place all available units:")
+            advisePlacement(botSide, 2)
+        end
     elseif hint == "Blue" then
-        msg("BLUE card → advance Quest track (Nazgûl or Frodo+Sam). Resolve bonuses.")
+        advanceQuestTrack(botSide)
     elseif hint == "Green" then
         msg("GREEN card → bot takes a Race token.")
         msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
@@ -1329,7 +1358,20 @@ local function announceCardEffect(card, botSide)
     elseif hint == "Yellow" then
         msg("YELLOW card → bot collects coins. Bot NEVER discards a card for coins.")
     elseif hint == "Preferred" then
-        msg("PREFERRED card — resolve per its actual color (see above rules).")
+        if isBlue then
+            advanceQuestTrack(botSide)
+        elseif isRed then
+            msg("RED (preferred) card → place all available units:")
+            advisePlacement(botSide, 2)
+        elseif isGreen then
+            msg("GREEN (preferred) card → bot takes a Race token.")
+            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
+            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+        elseif isYellow then
+            msg("YELLOW (preferred) card → bot collects coins.")
+        else
+            msg("PREFERRED card — resolve per its actual color.")
+        end
     else
         msg("Play: " .. card.desc .. " — resolve its effect.")
     end
@@ -1443,7 +1485,7 @@ function bot.takeTurn(botSide, character, chapterCount)
     msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
 
     -- Step 3: Pick chapter card
-    local card = findBotCard(decision, charData)
+    local card = findBotCard(decision, charData, chapterCount)
     if not card then
         msg("No chapter cards in play. Bot passes.")
         msg("====== BOT TURN END — your turn ======")
@@ -1769,9 +1811,15 @@ function player.moveRingQuest(color)
 
     --if side == "left" then return end
 
-    -- Bonus notification
+    -- Bonus notification: private to the player normally, but broadcastToAll in solo mode
+    -- because the bot's seat has no seated player and broadcastToColor would error.
     if player_.score % 3 == 0 then
-        broadcastToColor("– ".. string.format(loc.get("effects", LANG)[questBonuses[player_.score]]) .. " –", color, colors["Silver"])
+        local bonus = "– ".. string.format(loc.get("effects", LANG)[questBonuses[player_.score]]) .. " –"
+        if game and game.solo then
+            broadcastToAll(bonus, colors["Silver"])
+        else
+            broadcastToColor(bonus, color, colors["Silver"])
+        end
     end
 
     if not Global.getVar('LOGGING') then return end
