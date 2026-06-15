@@ -2060,9 +2060,15 @@ function player.moveRingQuest(color)
 
     --if side == "left" then return end
 
-    -- Bonus notification
+    -- Bonus notification: private to the player normally, but broadcastToAll in solo mode
+    -- because the bot's seat has no seated player and broadcastToColor would error.
     if player_.score % 3 == 0 then
-        broadcastToColor("– ".. string.format(loc.get("effects", LANG)[questBonuses[player_.score]]) .. " –", color, colors["Silver"])
+        local bonus = "– ".. string.format(loc.get("effects", LANG)[questBonuses[player_.score]]) .. " –"
+        if game and game.solo then
+            broadcastToAll(bonus, colors["Silver"])
+        else
+            broadcastToColor(bonus, color, colors["Silver"])
+        end
     end
 
     if not Global.getVar('LOGGING') then return end

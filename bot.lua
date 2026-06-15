@@ -326,12 +326,40 @@ local function getAvailableLandmarks()
         if zone then
             for _, obj in ipairs(zone.getObjects()) do
                 if obj.type == "Tile" or obj.type == "Card" then
-                    table.insert(available, obj.getName())
+                    table.insert(available, {name = obj.getName(), obj = obj})
                 end
             end
         end
     end
     return available
+end
+
+local function placeLandmarkTile(tile, botSide)
+    local zoneGuid = players[botSide].playZones["Landmark"]
+    local zone     = getObjectFromGUID(zoneGuid)
+    if not zone then msg("Could not find Landmark zone for bot.") return end
+
+    local zonePos   = zone.getPosition()
+    local zoneScale = zone.getScale()
+
+    -- Count only acquired landmark tiles by name — the zone also contains 5 grey
+    -- placeholder slot tiles which must be excluded from the slot calculation.
+    local knownLandmarks = players[botSide].landmarks
+    local acquiredCount  = 0
+    for _, obj in ipairs(zone.getObjects()) do
+        if (obj.type == "Tile" or obj.type == "Card")
+            and obj ~= tile
+            and knownLandmarks[obj.getName()] ~= nil
+        then
+            acquiredCount = acquiredCount + 1
+        end
+    end
+
+    local NUM_SLOTS = 5
+    local spacing   = zoneScale.x / NUM_SLOTS
+    local leftEdge  = zonePos.x - zoneScale.x / 2 + spacing / 2
+    local slotX     = leftEdge + acquiredCount * spacing
+    tile.setPositionSmooth({slotX, zonePos.y + 0.3, zonePos.z}, false, false)
 end
 
 -- ================================================================
@@ -476,13 +504,19 @@ function bot.takeTurn(botSide, character, chapterCount)
         .. " | Available tiles: " .. #available)
 
     if botCoins >= cost and #available > 0 then
+        local chosen
         if botRegions == 6 then
-            msg("LANDMARK: Buy the tile that places a fortress in the 7th region → CONQUER VICTORY. Cost: " .. cost .. " coins.")
+            -- Pick the tile that grants a fortress in the 7th region (conquer win)
+            -- Any landmark gives a fortress, so just take the first available
+            chosen = available[1]
+            msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins. Remove " .. cost .. " coins from bot's bag.")
         else
             local roll = math.random(6)
             local pick = math.min(roll, #available)
-            msg("LANDMARK: Roll d6 = " .. roll .. " → tile #" .. pick .. " (" .. (available[pick] or "?") .. "). Cost: " .. cost .. " coins.")
+            chosen = available[pick]
+            msg("LANDMARK: Roll d6 = " .. roll .. " → " .. chosen.name .. ". Cost: " .. cost .. " coins. Remove " .. cost .. " coins from bot's bag.")
         end
+        placeLandmarkTile(chosen.obj, botSide)
         msg("====== BOT TURN END — your turn ======")
         return true
     end
