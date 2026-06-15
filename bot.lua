@@ -58,9 +58,9 @@ local DECISION_BACK_URL = "https://steamusercontent-a.akamaihd.net/ugc/209236245
 -- STATE
 -- ================================================================
 
-local soloDeck    = {}   -- indices into DECISION_CARDS, face-down stack
-local soloDiscard = {}   -- indices that have been played
-local physCards   = {}   -- cardIndex (1-12) → TTS object reference
+local soloDiscardObjs = {}  -- TTS Card objects drawn this cycle (face-up at revealPos)
+local deckPos         = nil -- world position of the face-down deck pile
+local revealPos       = nil -- world position where the drawn card is shown
 
 -- ================================================================
 -- INTERNAL HELPERS
@@ -70,90 +70,146 @@ local function msg(text)
     broadcastToAll("[BOT] " .. text, {r = 0.7, g = 0.5, b = 1.0})
 end
 
-local function deckShuffle(t)
-    for i = #t, 2, -1 do
-        local j = math.random(i)
-        t[i], t[j] = t[j], t[i]
-    end
-end
-
 -- ================================================================
 -- PHYSICAL DECK MANAGEMENT
 -- ================================================================
 
-local function initDeckOrder()
-    soloDeck = {}
-    soloDiscard = {}
-    for i = 1, #DECISION_CARDS do soloDeck[i] = i end
-    deckShuffle(soloDeck)
-end
-
--- Flips a single physical card; safe even if the reference is stale.
-local function flipPhysCard(idx)
-    local obj = physCards[idx]
-    if obj and not obj.isDestroyed() then
-        obj.flip()
-    end
-end
-
--- Draw the next decision card: advances Lua deck, flips physical card.
--- If deck empty, reshuffles discard and flips all face-up cards back down first.
-local function drawCard()
-    if #soloDeck == 0 then
-        if #soloDiscard == 0 then return nil, nil end
-        msg("Decision deck empty — reshuffling.")
-        -- Flip all played physical cards back face-down
-        for _, idx in ipairs(soloDiscard) do
-            local obj = physCards[idx]
-            if obj and not obj.isDestroyed() and not obj.is_face_down then
-                obj.flip()
+-- Find the face-down decision Deck (or last remaining Card) near deckPos.
+-- Uses rotation (rotZ > 90 ≈ face-down) so it ignores any face-up discard pile nearby.
+local function findPhysDeck()
+    if not deckPos then return nil end
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Deck" or obj.type == "Card" then
+            local pos = obj.getPosition()
+            if math.abs(pos.x - deckPos.x) + math.abs(pos.z - deckPos.z) < 4 then
+                if obj.getRotation().z > 90 then
+                    return obj
+                end
             end
         end
-        soloDeck    = soloDiscard
-        soloDiscard = {}
-        deckShuffle(soloDeck)
+    end
+    return nil
+end
+
+-- Look up decision card data from a Card object's CardID (23000–23011).
+local function getDecisionFromCard(card)
+    local ok, data = pcall(function() return card.getData() end)
+    if ok and data and data.CardID then
+        local idx = tonumber(data.CardID) - 23000 + 1
+        if idx >= 1 and idx <= #DECISION_CARDS then
+            return DECISION_CARDS[idx], idx
+        end
+    end
+    return nil, nil
+end
+
+-- Draw the next decision card: takes from the physical Deck and flips it face-up.
+-- Returns (cardData, cardIdx) or (nil, nil) if deck exhausted (queues reshuffle).
+local function drawCard()
+    local deck = findPhysDeck()
+
+    if not deck then
+        -- Deck exhausted → move discard back and re-stack
+        if #soloDiscardObjs == 0 then return nil, nil end
+        msg("Decision deck empty — reshuffling.")
+        for i, card in ipairs(soloDiscardObjs) do
+            if card and not card.isDestroyed() then
+                if not card.is_face_down then card.flip() end
+                card.setPositionSmooth({deckPos.x, deckPos.y + 0.3 + i * 0.05, deckPos.z}, false, false)
+            end
+        end
+        soloDiscardObjs = {}
+        Wait.time(function()
+            local d = findPhysDeck()
+            if d and d.type == "Deck" then d.shuffle() end
+        end, 2.0)
+        return nil, nil
     end
 
-    local idx = table.remove(soloDeck, 1)
-    table.insert(soloDiscard, idx)
-    flipPhysCard(idx)
-    return DECISION_CARDS[idx], idx
+    local card
+    if deck.type == "Deck" then
+        card = deck.takeObject({
+            position = {revealPos.x, revealPos.y + 1, revealPos.z},
+            flip = true,
+        })
+    else
+        -- Last card: it's already a standalone Card, just move and flip it
+        card = deck
+        card.setPositionSmooth({revealPos.x, revealPos.y + 1, revealPos.z}, false, false)
+        Wait.time(function()
+            if card and not card.isDestroyed() and card.is_face_down then card.flip() end
+        end, 0.6)
+    end
+
+    if not card then return nil, nil end
+    table.insert(soloDiscardObjs, card)
+    return getDecisionFromCard(card)
 end
 
 -- ================================================================
 -- CHAPTER CARD SELECTION
 -- ================================================================
 
--- Rows are 3 Z-units apart. Face-up rows alternate with face-down rows.
--- For all chapters, the bot always takes from the most-negative-Z face-up row:
--- the table has a fixed south-to-north orientation and all chapters clear south→north.
-local CHAPTER_ROW_SPACING = 3.0
+-- Flip any face-down cards in the chapter zone that are no longer covered
+-- (no card remains at z-3 within horizontal reach). Called after the bot takes a card.
+local function flipUncoveredCards()
+    local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
+    if not zone then return end
+    local all, faceDownCards = {}, {}
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" then
+            local pos = obj.getPosition()
+            table.insert(all, {x = pos.x, z = pos.z})
+            if obj.is_face_down then
+                table.insert(faceDownCards, {obj = obj, x = pos.x, z = pos.z})
+            end
+        end
+    end
+    for _, fd in ipairs(faceDownCards) do
+        local stillCovered = false
+        for _, c in ipairs(all) do
+            if math.abs(c.z - (fd.z - 3)) < 0.5 and math.abs(c.x - fd.x) < 2.4 then
+                stillCovered = true
+                break
+            end
+        end
+        if not stillCovered then fd.obj.flip() end
+    end
+end
 
 local function getChapterCards()
     local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
     if not zone then return {} end
-    local faceUp = {}
+
+    local all, faceUp = {}, {}
     for _, obj in ipairs(zone.getObjects()) do
-        if obj.type == "Card" and not obj.is_face_down then
+        if obj.type == "Card" then
             local pos = obj.getPosition()
-            table.insert(faceUp, {obj = obj, x = pos.x, z = pos.z, name = obj.getName()})
+            table.insert(all, {x = pos.x, z = pos.z})
+            if not obj.is_face_down then
+                table.insert(faceUp, {obj = obj, x = pos.x, z = pos.z, name = obj.getName()})
+            end
         end
     end
-    if #faceUp == 0 then return {} end
 
-    local minZ = faceUp[1].z
-    for _, c in ipairs(faceUp) do
-        if c.z < minZ then minZ = c.z end
+    local available = {}
+    for _, card in ipairs(faceUp) do
+        local covered = false
+        for _, c in ipairs(all) do
+            -- Covered by any card (face-up OR face-down) in the adjacent row toward the
+            -- base (3 Z-units more negative) within half the column spacing (2.3 units).
+            if math.abs(c.z - (card.z - 3)) < 0.5 and math.abs(c.x - card.x) < 2.4 then
+                covered = true
+                break
+            end
+        end
+        if not covered then
+            table.insert(available, card)
+        end
     end
 
-    local HALF = CHAPTER_ROW_SPACING * 0.5
-    local cards = {}
-    for _, c in ipairs(faceUp) do
-        if math.abs(c.z - minZ) < HALF then table.insert(cards, c) end
-    end
-
-    table.sort(cards, function(a, b) return a.x < b.x end)
-    return cards
+    table.sort(available, function(a, b) return a.x < b.x end)
+    return available
 end
 
 local function cardMatchesPriority(obj, priorityColor, preferred)
@@ -451,30 +507,28 @@ function bot.getCharacters()
     return SOLO_CHARACTERS
 end
 
--- Spawn 12 decision cards face-down in the bot's skill zone.
+-- Spawn 12 decision cards face-down above the bot's landmark zone.
+-- TTS auto-stacks them into a Deck; we shuffle it once it settles.
 -- Must be called from within a coroutine (uses the global wait()).
 function bot.spawnDeck(botSide)
-    local botData  = players[botSide]
-    local skillZone = getObjectFromGUID(botData.playZones["Skill"])
-    if not skillZone then
-        print("Bot: skill zone not found for " .. botSide)
+    local botData      = players[botSide]
+    local landmarkZone = getObjectFromGUID(botData.playZones["Landmark"])
+    if not landmarkZone then
+        print("Bot: landmark zone not found for " .. botSide)
         return
     end
 
-    initDeckOrder()
-    physCards = {}
+    soloDiscardObjs = {}
 
-    local pos = skillZone.getPosition()
+    local lp  = landmarkZone.getPosition()
+    deckPos   = {x = lp.x - 4,   y = lp.y, z = lp.z + 6}
+    revealPos = {x = lp.x + 2.5, y = lp.y, z = lp.z + 6}
 
-    for stackPos, cardIdx in ipairs(soloDeck) do
-        local cardData = DECISION_CARDS[cardIdx]
-        local card = spawnObjectData({
+    for i = 1, 12 do
+        spawnObjectData({
             data = {
-                Name     = "Card",
-                Nickname = "Decision " .. cardIdx,
-                GMNotes  = JSON.encode(cardData),
-                Tags     = {"DecisionCard"},
-                CardID   = 23000 + (cardIdx - 1),
+                Name   = "Card",
+                CardID = 23000 + (i - 1),
                 CustomDeck = {
                     ["230"] = {
                         FaceURL      = DECISION_FACE_URL,
@@ -487,14 +541,20 @@ function bot.spawnDeck(botSide)
                     }
                 },
                 Transform = {
-                    posX = pos.x, posY = pos.y + 0.5 + stackPos * 0.12, posZ = pos.z,
-                    rotX = 0, rotY = 0, rotZ = 180,
-                    scaleX = 1, scaleY = 1, scaleZ = 1,
+                    posX = deckPos.x, posY = deckPos.y + 0.5 + i * 0.08, posZ = deckPos.z,
+                    rotX = 0, rotY = 90, rotZ = 180,
+                    scaleX = 2.25, scaleY = 1, scaleZ = 2.25,
                 },
-            }
+            },
         })
-        physCards[cardIdx] = card
         wait(0.1)
+    end
+
+    -- Wait for TTS to auto-stack cards into a Deck, then shuffle it
+    wait(2)
+    local deck = findPhysDeck()
+    if deck and deck.type == "Deck" then
+        deck.shuffle()
     end
 end
 
@@ -540,7 +600,7 @@ function bot.takeTurn(botSide, character, chapterCount)
         return true
     end
 
-    -- Step 2: Draw Decision card (flips physical card)
+    -- Step 2: Draw Decision card (physically moves it to revealPos and flips it)
     local decision, cardIdx = drawCard()
     if not decision then
         msg("No Decision cards available. Bot passes.")
@@ -549,61 +609,57 @@ function bot.takeTurn(botSide, character, chapterCount)
     end
     msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
 
-    -- Step 3: Pick chapter card
-    local card = findBotCard(decision, charData, chapterCount)
-    if not card then
-        msg("No chapter cards in play. Bot passes.")
+    -- Pause so the card flip is visible before the chapter card action
+    Wait.time(function()
+        -- Step 3: Pick chapter card
+        local card = findBotCard(decision, charData, chapterCount)
+        if not card then
+            msg("No chapter cards in play. Bot passes.")
+            msg("====== BOT TURN END — your turn ======")
+            return
+        end
+        msg("PLAY: " .. card.desc)
+        if card.obj then
+            placeCardInBotZone(card.obj, botSide)
+            Wait.time(flipUncoveredCards, 0.8)
+        end
+        announceCardEffect(card, botSide)
+        announcePower(charData, botSide)
+        if charData.repeatSym and decision.repeat_ == charData.repeatSym then
+            msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
+            return
+        end
         msg("====== BOT TURN END — your turn ======")
-        return true
-    end
-    msg("PLAY: " .. card.desc)
+    end, 1.5)
 
-    -- Physically move the chapter card into the bot's matching colour zone
-    if card.obj then
-        placeCardInBotZone(card.obj, botSide)
-    end
-
-    -- Step 4: Announce card effect
-    announceCardEffect(card, botSide)
-
-    -- Step 5: Announce character power
-    announcePower(charData, botSide)
-
-    -- Step 6: Repeat turn check (announce only — type !bot to trigger the next turn)
-    if charData.repeatSym and decision.repeat_ == charData.repeatSym then
-        msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
-        return false
-    end
-
-    msg("====== BOT TURN END — your turn ======")
     return true
 end
 
 -- Serialise state for onSave().
 function bot.getState()
-    local guids = {}
-    for idx, obj in pairs(physCards) do
+    local discardGuids = {}
+    for _, obj in ipairs(soloDiscardObjs) do
         if obj and not obj.isDestroyed() then
-            guids[tostring(idx)] = obj.getGUID()
+            table.insert(discardGuids, obj.getGUID())
         end
     end
     return {
-        guids    = guids,
-        deck     = soloDeck,
-        discard  = soloDiscard,
+        discardGuids = discardGuids,
+        deckPos      = deckPos,
+        revealPos    = revealPos,
     }
 end
 
 -- Restore state in onLoad().
 function bot.restoreState(saved)
     if not saved then return end
-    physCards   = {}
-    soloDeck    = saved.deck    or {}
-    soloDiscard = saved.discard or {}
-    if saved.guids then
-        for idx, guid in pairs(saved.guids) do
+    soloDiscardObjs = {}
+    deckPos         = saved.deckPos   or deckPos
+    revealPos       = saved.revealPos or revealPos
+    if saved.discardGuids then
+        for _, guid in ipairs(saved.discardGuids) do
             local obj = getObjectFromGUID(guid)
-            if obj then physCards[tonumber(idx)] = obj end
+            if obj then table.insert(soloDiscardObjs, obj) end
         end
     end
 end
