@@ -14,44 +14,46 @@ local botThreeDifferentDone  = false  -- "3 different" bonus is once per game
 -- ================================================================
 
 local SOLO_CHARACTERS = {
-    ["Witch-King"]   = { power = "unit",      repeatSym = "ring", preferred = {"Red"} },
-    ["Galadriel"]    = { power = "unit",      repeatSym = "ring", preferred = {"Red"} },
-    ["Tom Bombadil"] = { power = "coins3",    repeatSym = nil,    preferred = {} },
-    ["Saruman"]      = { power = "move2",     repeatSym = "ring", preferred = {"Green"} },
-    ["Elrond"]       = { power = "move2",     repeatSym = "ring", preferred = {"Green"} },
-    ["Smaug"]        = { power = "coins",     repeatSym = nil,    preferred = {"Yellow"} },
-    ["Sauron"]       = { power = "unit",      repeatSym = "ring", preferred = {"Blue"} },
-    ["Gandalf"]      = { power = "unit",      repeatSym = "ring", preferred = {"Blue"} },
-    ["Eowyn's Stew"] = { power = "unitcoins", repeatSym = "ring", preferred = {"Blue"} },
+    ["Witch-King"]   = { power = "unit",      repeatSyms = {"alien"},        preferred = {"Red"} },
+    ["Galadriel"]    = { power = "unit",      repeatSyms = {"ring"},        preferred = {"Red"} },
+    ["Tom Bombadil"] = { power = "coins3",    repeatSyms = {"alien"},              preferred = {} },
+    ["Saruman"]      = { power = "move2",     repeatSyms = {"ring"},        preferred = {"Green"} },
+    ["Elrond"]       = { power = "move2",     repeatSyms = {"ring"},        preferred = {"Green"} },
+    ["Smaug"]        = { power = "coins",     repeatSyms = {},              preferred = {"Yellow"} },
+    ["Sauron"]       = { power = "unit",      repeatSyms = {"ring", "alien"},        preferred = {"Blue"} },
+    ["Gandalf"]      = { power = "unit",      repeatSyms = {"ring", "alien"}, preferred = {"Blue"} },
+    ["Eowyn's Stew"] = { power = "unitcoins", repeatSyms = {"ring", "alien"},      preferred = {"Blue"} },
 }
 
 -- 12 Decision cards from PDF page 11.
 -- dir "LR" = evaluate chapter cards left→right, "RL" = right→left.
 -- priority = ordered list of preferred colors; "Preferred" = character's own preferred color(s).
--- repeat_ = symbol that triggers a repeat turn if it matches the character's repeatSym.
+-- repeat_ = "ring" or "alien" — triggers repeat if it matches any value in the character's repeatSyms.
 local DECISION_CARDS = {
-    -- 1-3
-    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
-    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
-    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+    -- 1
+    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
+    -- 2-3
+    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
+    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
 
     -- 4-5
-    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
-    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
 
-    -- 6
-    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"}, repeat_ = "ring" },
+    -- 6  (repeat)
+    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"}, repeat_ = "alien" },
 
-    -- 7-9
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+    -- 7
+    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    -- 8-9
+    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
 
     -- 10-11
-    { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
 
-    -- 12
+    -- 12  (repeat)
     { dir = "RL", priority = {"Preferred", "BlueGreen", "RedPurple"}, repeat_ = "ring" },
 }
 
@@ -725,8 +727,9 @@ function bot.spawnDeck(botSide)
     for i = 1, 12 do
         spawnObjectData({
             data = {
-                Name    = "Card",
-                GMNotes = tostring(i),
+                Name     = "Card",
+                Nickname = "Decision #" .. i,
+                GMNotes  = tostring(i),
                 CardID = 23000 + (i - 1),
                 CustomDeck = {
                     ["230"] = {
@@ -759,7 +762,7 @@ function bot.spawnDeck(botSide)
 end
 
 -- Full bot turn. Call from startBotTurn() in Global.lua.
-function bot.takeTurn(botSide, character, chapterCount)
+function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
     local charData = SOLO_CHARACTERS[character]
     if not charData then
         msg("Unknown character '" .. tostring(character) .. "'. Type !solo <name> to set one.")
@@ -799,6 +802,7 @@ function bot.takeTurn(botSide, character, chapterCount)
         placeLandmarkTile(chosen.obj, botSide)
         players.removeCoins(botPlayer, cost)
         msg("====== BOT TURN END — your turn ======")
+        Wait.time(botEndTurn, 1.0)
         return true
     end
 
@@ -807,6 +811,7 @@ function bot.takeTurn(botSide, character, chapterCount)
         if not decision then
             msg("No Decision cards available. Bot passes.")
             msg("====== BOT TURN END — your turn ======")
+            botEndTurn()
             return
         end
         msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
@@ -818,6 +823,7 @@ function bot.takeTurn(botSide, character, chapterCount)
             if not card then
                 msg("No chapter cards in play. Bot passes.")
                 msg("====== BOT TURN END — your turn ======")
+                botEndTurn()
                 return
             end
             msg("PLAY: " .. card.desc)
@@ -827,11 +833,21 @@ function bot.takeTurn(botSide, character, chapterCount)
             end
             announceCardEffect(card, botSide)
             announcePower(charData, botSide)
-            if charData.repeatSym and decision.repeat_ == charData.repeatSym then
-                msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
+            local repeatMatch = false
+            if not skipRepeat and charData.repeatSyms then
+                for _, sym in ipairs(charData.repeatSyms) do
+                    if decision.repeat_ == sym then repeatMatch = true; break end
+                end
+            end
+            if repeatMatch then
+                msg("REPEAT TURN — bot takes another turn automatically.")
+                Wait.time(function()
+                    bot.takeTurn(botSide, character, chapterCount, true)
+                end, 2)
                 return
             end
             msg("====== BOT TURN END — your turn ======")
+            botEndTurn()
         end, 1.5)
     end)
 

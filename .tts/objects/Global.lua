@@ -315,7 +315,7 @@ function setSoloMode(args)
     game.botCharacter = args.character    or game.botCharacter
 end
 
-local function botEndTurn()
+function botEndTurn()
     local color = game.botSide
     players[color].movesLeft = 0  -- bot doesn't track moves; skip that check
     players.endTurn(color)
@@ -338,7 +338,6 @@ end
 function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
     bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
-    Wait.time(botEndTurn, 3.5)  -- 1.5s card reveal pause + 2s chapter card action
 end
 
 -- @param player table The player object who clicked the button
