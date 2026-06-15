@@ -267,6 +267,11 @@ function setupNewGame()
     end
 end
 
+function onCharacterCardClick(charKey)
+    local menu = getObjectFromGUID("3d0ee5")
+    if menu then menu.call("selectCharacterFromCard", charKey) end
+end
+
 --- Spawns the solo bot's Decision deck (12 encoded cards) in their player area
 function spawnSoloComponents()
     bot.spawnDeck(game.botSide)
@@ -378,12 +383,6 @@ function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
     bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
     Wait.time(botEndTurn, 3.5)  -- 1.5s card reveal pause + 2s chapter card action
-end
-
--- Bridge: character card objects call this on click; relay to Game Menu for selection.
-function onCharacterCardClick(charKey)
-    local menu = getObjectFromGUID("3d0ee5")
-    if menu then menu.call("selectCharacterFromCard", charKey) end
 end
 
 -- @param player table The player object who clicked the button
@@ -1293,7 +1292,9 @@ local function findBotCard(decision, charData, chapterCount)
     return { desc = "any card — 1st from " .. side .. nameHint .. " (no priority match)", colorHint = nil, obj = first and first.obj }
 end
 
-local CARD_COLOUR_TAGS = {"Red", "Blue", "Green", "Yellow", "Purple", "Skill"}
+local CARD_COLOUR_TAGS    = {"Red", "Blue", "Green", "Yellow", "Purple", "Skill"}
+local CARD_TABLEAU_OFFSET = 1.5  -- Z units between successive cards in the same colour column
+local CARD_TABLEAU_START  = 8.0  -- Z shift to anchor first card near top of zone
 
 local function getCardZoneKey(obj)
     for _, colour in ipairs(CARD_COLOUR_TAGS) do
@@ -1333,8 +1334,17 @@ local function placeCardInBotZone(obj, botSide)
         target = {zonePos.x, zonePos.y + 0.5, zonePos.z}
     end
 
+    -- Count cards of this colour already in the zone to determine the next slot
+    local slotIndex = 0
+    for _, existing in ipairs(zone.getObjects()) do
+        if existing.type == "Card" and existing.hasTag(zoneKey) then
+            slotIndex = slotIndex + 1
+        end
+    end
+    target[3] = target[3] + CARD_TABLEAU_START - slotIndex * CARD_TABLEAU_OFFSET
+
     obj.setPositionSmooth(target, false, false)
-    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone.")
+    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone (slot " .. slotIndex .. ").")
 end
 
 -- ================================================================
@@ -1526,7 +1536,7 @@ local function announceCardEffect(card, botSide)
                 players.addCoins(players[botSide], coinVal)
                 msg("YELLOW (preferred) card → bot takes " .. coinVal .. " coin(s) from supply.")
             else
-                msg("YELLOW (preferred) card → bot collects coins.")
+                msg("YELLOW (preferred) card → bot collects coins (set GMNotes on card to automate).")
             end
         else
             msg("PREFERRED card — resolve per its actual color.")
@@ -1602,7 +1612,17 @@ function bot.spawnDeck(botSide)
 
     local lp  = landmarkZone.getPosition()
     deckPos   = {x = lp.x - 4,   y = lp.y, z = lp.z + 6}
-    revealPos = {x = lp.x + 2.5, y = lp.y, z = lp.z + 6}
+    revealPos = {x = lp.x + 4.5, y = lp.y, z = lp.z + 6}
+
+    local cardGUID = Global.getVar("botCharacterCardGUID")
+    if cardGUID then
+        local charCard = getObjectFromGUID(cardGUID)
+        if charCard then
+            charCard.setPositionSmooth({deckPos.x - 7, deckPos.y, deckPos.z}, false, false)
+            charCard.setRotationSmooth({0, 180, 0}, false, false)
+        end
+        Global.setVar("botCharacterCardGUID", nil)
+    end
 
     for i = 1, 12 do
         spawnObjectData({
@@ -1638,16 +1658,6 @@ function bot.spawnDeck(botSide)
         deck.shuffle()
     end
 
-    -- Move the selected character card next to the decision deck as a reference
-    local cardGUID = Global.getVar("botCharacterCardGUID")
-    if cardGUID then
-        local charCard = getObjectFromGUID(cardGUID)
-        if charCard then
-            charCard.setPositionSmooth({deckPos.x - 4, deckPos.y, deckPos.z}, false, false)
-            charCard.setRotationSmooth({0, 180, 0}, false, false)
-        end
-        Global.setVar("botCharacterCardGUID", nil)
-    end
 end
 
 -- Full bot turn. Call from startBotTurn() in Global.lua.
@@ -1680,17 +1690,16 @@ function bot.takeTurn(botSide, character, chapterCount)
     if botCoins >= cost and #available > 0 then
         local chosen
         if botRegions == 6 then
-            -- Pick the tile that grants a fortress in the 7th region (conquer win)
-            -- Any landmark gives a fortress, so just take the first available
             chosen = available[1]
-            msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins. Remove " .. cost .. " coins from bot's bag.")
+            msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins.")
         else
             local roll = math.random(6)
             local pick = math.min(roll, #available)
             chosen = available[pick]
-            msg("LANDMARK: Roll d6 = " .. roll .. " → " .. chosen.name .. ". Cost: " .. cost .. " coins. Remove " .. cost .. " coins from bot's bag.")
+            msg("LANDMARK: Roll d6 = " .. roll .. " → " .. chosen.name .. ". Cost: " .. cost .. " coins.")
         end
         placeLandmarkTile(chosen.obj, botSide)
+        players.removeCoins(botPlayer, cost)
         msg("====== BOT TURN END — your turn ======")
         return true
     end
@@ -2168,6 +2177,19 @@ function player.addCoins(player_, n)
         end, (i - 1) * 0.2)
     end
     Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
+end
+
+function player.removeCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    local toRemove = math.min(n, bag.getQuantity())
+    for i = 1, toRemove do
+        Wait.time(function()
+            chest.putObject(bag.takeObject())
+        end, (i - 1) * 0.2)
+    end
+    Wait.time(function() bag.call("refreshCounter") end, toRemove * 0.2 + 0.3)
 end
 
 function player.getRacesCount(player_)

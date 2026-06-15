@@ -285,7 +285,9 @@ local selectedCharBtn = nil  -- legacy, kept for safety
 
 local CHARACTER_FACE_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633344/94E738CF39B3430EA6B7BDC4CD968FF5E4AAA3BD/"
 local CHARACTER_BACK_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633908/BAC94B7C8E6FB76C87F75A2EC1D83B891F78F878/"
+local RANDOM_CARD_URL     = "https://steamusercontent-a.akamaihd.net/ugc/17675952294021983836/E8543EDF0FA9AA3ADDFE85343AF5E32DBCB83312/"
 local CHAR_DECK_ID        = 83
+local RANDOM_DECK_ID      = 84
 local CHARACTER_CARD_INDEX = {
     ["witch-king"]   = 0, ["galadriel"]   = 1, ["tom-bombadil"] = 2,
     ["saruman"]      = 3, ["elrond"]      = 4, ["smaug"]        = 5,
@@ -399,7 +401,7 @@ function setupChapter(color, input)
         Global.setVar("botCharacterCardGUID", selectedCharCardObj.getGUID())
     end
     for _, obj in pairs(charCardObjs) do
-        if obj ~= selectedCharCardObj then obj.destruct() end
+        if obj and obj ~= selectedCharCardObj then obj.destruct() end
     end
     charCardObjs = {}
 
@@ -752,17 +754,39 @@ function selectSide(player, side)
 end
 
 function spawnCharacterCards()
-    local baseX, baseY, baseZ = 0, 1.8, -5.5
-    local colGap, rowGap = 3.2, 4.5
+    local baseX, baseY, baseZ = 0, 2.1, -22
+    local colGap, rowGap = 4.2, 7
     charCardObjs        = {}
     selectedCharCardObj = nil
-    for i, charKey in ipairs(CHARACTER_IDS) do
-        local col = (i - 1) % 3
-        local row = math.floor((i - 1) / 3)
-        local x   = baseX + (col - 1) * colGap
+    local btnScript = 'function onLoad() self.createButton({click_function="clickCard",function_owner=self,label="",position={0,0.1,0},width=1800,height=2600,color={0,0,0,0},tooltip=self.getName()}) end function clickCard() Global.call("onCharacterCardClick",self.getGMNotes()) end'
+    local allCards = {}
+    for _, k in ipairs(CHARACTER_IDS) do table.insert(allCards, k) end
+    table.insert(allCards, 5, "random")  -- end of second (bottom) row
+    for i, charKey in ipairs(allCards) do
+        local row = i <= 5 and 0 or 1
+        local col = i <= 5 and (i - 1) or (i - 6)
+        local x   = baseX + (col - 2) * colGap
         local z   = baseZ + row * rowGap
-        local pos = CHARACTER_CARD_INDEX[charKey]
-        local obj = spawnObjectData({
+        local data
+        if charKey == "random" then
+            data = {
+                Name     = "Card",
+                GMNotes  = "random",
+                Nickname = "Random",
+                CardID   = RANDOM_DECK_ID * 100,
+                CustomDeck = {
+                    [tostring(RANDOM_DECK_ID)] = {
+                        FaceURL=RANDOM_CARD_URL, BackURL=CHARACTER_BACK_URL,
+                        NumWidth=1, NumHeight=1,
+                        BackIsHidden=true, UniqueBack=false, Type=0,
+                    }
+                },
+                Locked    = true,
+                LuaScript = btnScript,
+                Transform = {posX=x, posY=baseY, posZ=z, rotX=0, rotY=180, rotZ=0, scaleX=2, scaleY=1, scaleZ=2},
+            }
+        else
+            local pos = CHARACTER_CARD_INDEX[charKey]
             data = {
                 Name     = "Card",
                 GMNotes  = charKey,
@@ -770,49 +794,56 @@ function spawnCharacterCards()
                 CardID   = CHAR_DECK_ID * 100 + pos,
                 CustomDeck = {
                     [tostring(CHAR_DECK_ID)] = {
-                        FaceURL      = CHARACTER_FACE_URL,
-                        BackURL      = CHARACTER_BACK_URL,
-                        NumWidth     = 3,
-                        NumHeight    = 3,
-                        BackIsHidden = true,
-                        UniqueBack   = false,
-                        Type         = 0,
+                        FaceURL=CHARACTER_FACE_URL, BackURL=CHARACTER_BACK_URL,
+                        NumWidth=3, NumHeight=3,
+                        BackIsHidden=true, UniqueBack=false, Type=0,
                     }
                 },
-                LuaScript = "function onClick(clicker) Global.call('onCharacterCardClick', self.getGMNotes()) end",
-                Transform = {
-                    posX = x, posY = baseY, posZ = z,
-                    rotX = 0, rotY = 180, rotZ = 0,
-                    scaleX = 1.5, scaleY = 1, scaleZ = 1.5,
-                },
-            },
-        })
-        charCardObjs[charKey] = obj
+                Locked    = true,
+                LuaScript = btnScript,
+                Transform = {posX=x, posY=baseY, posZ=z, rotX=0, rotY=180, rotZ=0, scaleX=2, scaleY=1, scaleZ=2},
+            }
+        end
+        charCardObjs[charKey] = spawnObjectData({data = data})
     end
+    self.setScale({11, 1, 11})
+    local p = self.getPosition()
+    self.setPosition({p.x, p.y, p.z - 3})
+    self.UI.setAttribute("mainBtn", "offsetXY", "0 -2200")
     Wait.time(function() selectCharacterFromCard(setup["botCharacter"]) end, 0.6)
 end
 
 function destroyCharacterCards()
     for _, obj in pairs(charCardObjs) do
-        if obj and obj.isValid and obj.isValid() then obj.destruct() end
+        if obj then obj.destruct() end
     end
     charCardObjs        = {}
     selectedCharCardObj = nil
+    self.setScale({8.256, 1, 8.256})
+    local p = self.getPosition()
+    self.setPosition({p.x, p.y, p.z + 3})
+    self.UI.setAttribute("mainBtn", "offsetXY", "0 -500")
 end
 
 function selectCharacterFromCard(charKey)
+    -- accept display names (e.g., "Witch-King") as well as charKeys ("witch-king")
+    if charKey ~= "random" and not charCardObjs[charKey] then
+        for k, v in pairs(CHARACTER_MAP) do
+            if v == charKey then charKey = k; break end
+        end
+    end
     if charKey == "random" then
         charKey = CHARACTER_IDS[math.random(#CHARACTER_IDS)]
     end
-    if selectedCharCardObj and selectedCharCardObj.isValid and selectedCharCardObj.isValid() then
+    if selectedCharCardObj then
         local p = selectedCharCardObj.getPosition()
-        selectedCharCardObj.setPositionSmooth({p.x, 1.8, p.z}, false, false)
+        selectedCharCardObj.setPositionSmooth({p.x, 2.1, p.z}, false, false)
     end
     setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
     selectedCharCardObj   = charCardObjs[charKey]
-    if selectedCharCardObj and selectedCharCardObj.isValid and selectedCharCardObj.isValid() then
+    if selectedCharCardObj then
         local p = selectedCharCardObj.getPosition()
-        selectedCharCardObj.setPositionSmooth({p.x, 2.5, p.z}, false, false)
+        selectedCharCardObj.setPositionSmooth({p.x, 2.8, p.z}, false, false)
     end
 end
 
@@ -1378,6 +1409,19 @@ function player.addCoins(player_, n)
         end, (i - 1) * 0.2)
     end
     Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
+end
+
+function player.removeCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    local toRemove = math.min(n, bag.getQuantity())
+    for i = 1, toRemove do
+        Wait.time(function()
+            chest.putObject(bag.takeObject())
+        end, (i - 1) * 0.2)
+    end
+    Wait.time(function() bag.call("refreshCounter") end, toRemove * 0.2 + 0.3)
 end
 
 function player.getRacesCount(player_)

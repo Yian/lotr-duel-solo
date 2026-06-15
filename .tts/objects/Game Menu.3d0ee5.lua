@@ -237,7 +237,20 @@ local CHARACTER_MAP = {
     ["eowyns-stew"] = "Eowyn's Stew",
 }
 local CHARACTER_IDS = {"witch-king","galadriel","tom-bombadil","saruman","elrond","smaug","sauron","gandalf","eowyns-stew"}
-local selectedCharBtn = nil  -- currently highlighted character button id
+local selectedCharBtn = nil  -- legacy, kept for safety
+
+local CHARACTER_FACE_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633344/94E738CF39B3430EA6B7BDC4CD968FF5E4AAA3BD/"
+local CHARACTER_BACK_URL  = "https://steamusercontent-a.akamaihd.net/ugc/20923624575633908/BAC94B7C8E6FB76C87F75A2EC1D83B891F78F878/"
+local RANDOM_CARD_URL     = "https://steamusercontent-a.akamaihd.net/ugc/17675952294021983836/E8543EDF0FA9AA3ADDFE85343AF5E32DBCB83312/"
+local CHAR_DECK_ID        = 83
+local RANDOM_DECK_ID      = 84
+local CHARACTER_CARD_INDEX = {
+    ["witch-king"]   = 0, ["galadriel"]   = 1, ["tom-bombadil"] = 2,
+    ["saruman"]      = 3, ["elrond"]      = 4, ["smaug"]        = 5,
+    ["sauron"]       = 6, ["gandalf"]     = 7, ["eowyns-stew"]  = 8,
+}
+local charCardObjs        = {}
+local selectedCharCardObj = nil
 
 local soloPage = 0  -- 0=gameMode, 1=sideSelector, 2=characterSelector
 
@@ -308,7 +321,7 @@ function prevPage(player, input)
 
     -- Handle solo sub-pages before normal page navigation
     if soloPage == 2 then
-        self.UI.hide("characterSelector")
+        destroyCharacterCards()
         self.UI.show("sideSelector")
         self.UI.setAttribute("setupTitle", "text", "Side:")
         soloPage = 1
@@ -339,6 +352,14 @@ end
 
 function setupChapter(color, input)
     if input ~= "-1" then return end
+
+    if selectedCharCardObj then
+        Global.setVar("botCharacterCardGUID", selectedCharCardObj.getGUID())
+    end
+    for _, obj in pairs(charCardObjs) do
+        if obj and obj ~= selectedCharCardObj then obj.destruct() end
+    end
+    charCardObjs = {}
 
     destroySelector()
     hideSetup()
@@ -683,12 +704,103 @@ function selectSide(player, side)
     end
 
     self.UI.hide("sideSelector")
-    self.UI.show("characterSelector")
     self.UI.setAttribute("setupTitle", "text", "Character:")
     soloPage = 2
+    spawnCharacterCards()
+end
 
-    -- Pre-highlight default character
-    highlightCharBtn(setup["botCharacter"])
+function spawnCharacterCards()
+    local baseX, baseY, baseZ = 0, 2.1, -22
+    local colGap, rowGap = 4.2, 7
+    charCardObjs        = {}
+    selectedCharCardObj = nil
+    local btnScript = 'function onLoad() self.createButton({click_function="clickCard",function_owner=self,label="",position={0,0.1,0},width=1800,height=2600,color={0,0,0,0},tooltip=self.getName()}) end function clickCard() Global.call("onCharacterCardClick",self.getGMNotes()) end'
+    local allCards = {}
+    for _, k in ipairs(CHARACTER_IDS) do table.insert(allCards, k) end
+    table.insert(allCards, 5, "random")  -- end of second (bottom) row
+    for i, charKey in ipairs(allCards) do
+        local row = i <= 5 and 0 or 1
+        local col = i <= 5 and (i - 1) or (i - 6)
+        local x   = baseX + (col - 2) * colGap
+        local z   = baseZ + row * rowGap
+        local data
+        if charKey == "random" then
+            data = {
+                Name     = "Card",
+                GMNotes  = "random",
+                Nickname = "Random",
+                CardID   = RANDOM_DECK_ID * 100,
+                CustomDeck = {
+                    [tostring(RANDOM_DECK_ID)] = {
+                        FaceURL=RANDOM_CARD_URL, BackURL=CHARACTER_BACK_URL,
+                        NumWidth=1, NumHeight=1,
+                        BackIsHidden=true, UniqueBack=false, Type=0,
+                    }
+                },
+                Locked    = true,
+                LuaScript = btnScript,
+                Transform = {posX=x, posY=baseY, posZ=z, rotX=0, rotY=180, rotZ=0, scaleX=2, scaleY=1, scaleZ=2},
+            }
+        else
+            local pos = CHARACTER_CARD_INDEX[charKey]
+            data = {
+                Name     = "Card",
+                GMNotes  = charKey,
+                Nickname = CHARACTER_MAP[charKey],
+                CardID   = CHAR_DECK_ID * 100 + pos,
+                CustomDeck = {
+                    [tostring(CHAR_DECK_ID)] = {
+                        FaceURL=CHARACTER_FACE_URL, BackURL=CHARACTER_BACK_URL,
+                        NumWidth=3, NumHeight=3,
+                        BackIsHidden=true, UniqueBack=false, Type=0,
+                    }
+                },
+                Locked    = true,
+                LuaScript = btnScript,
+                Transform = {posX=x, posY=baseY, posZ=z, rotX=0, rotY=180, rotZ=0, scaleX=2, scaleY=1, scaleZ=2},
+            }
+        end
+        charCardObjs[charKey] = spawnObjectData({data = data})
+    end
+    self.setScale({11, 1, 11})
+    local p = self.getPosition()
+    self.setPosition({p.x, p.y, p.z - 3})
+    self.UI.setAttribute("mainBtn", "offsetXY", "0 -2200")
+    Wait.time(function() selectCharacterFromCard(setup["botCharacter"]) end, 0.6)
+end
+
+function destroyCharacterCards()
+    for _, obj in pairs(charCardObjs) do
+        if obj then obj.destruct() end
+    end
+    charCardObjs        = {}
+    selectedCharCardObj = nil
+    self.setScale({8.256, 1, 8.256})
+    local p = self.getPosition()
+    self.setPosition({p.x, p.y, p.z + 3})
+    self.UI.setAttribute("mainBtn", "offsetXY", "0 -500")
+end
+
+function selectCharacterFromCard(charKey)
+    -- accept display names (e.g., "Witch-King") as well as charKeys ("witch-king")
+    if charKey ~= "random" and not charCardObjs[charKey] then
+        for k, v in pairs(CHARACTER_MAP) do
+            if v == charKey then charKey = k; break end
+        end
+    end
+    if charKey == "random" then
+        charKey = CHARACTER_IDS[math.random(#CHARACTER_IDS)]
+    end
+    if selectedCharCardObj then
+        local p = selectedCharCardObj.getPosition()
+        selectedCharCardObj.setPositionSmooth({p.x, 2.1, p.z}, false, false)
+    end
+    setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
+    selectedCharCardObj   = charCardObjs[charKey]
+    if selectedCharCardObj then
+        local p = selectedCharCardObj.getPosition()
+        selectedCharCardObj.setPositionSmooth({p.x, 2.8, p.z}, false, false)
+    end
 end
 
 function highlightCharBtn(charName)

@@ -299,7 +299,9 @@ local function findBotCard(decision, charData, chapterCount)
     return { desc = "any card — 1st from " .. side .. nameHint .. " (no priority match)", colorHint = nil, obj = first and first.obj }
 end
 
-local CARD_COLOUR_TAGS = {"Red", "Blue", "Green", "Yellow", "Purple", "Skill"}
+local CARD_COLOUR_TAGS    = {"Red", "Blue", "Green", "Yellow", "Purple", "Skill"}
+local CARD_TABLEAU_OFFSET = 1.5  -- Z units between successive cards in the same colour column
+local CARD_TABLEAU_START  = 8.0  -- Z shift to anchor first card near top of zone
 
 local function getCardZoneKey(obj)
     for _, colour in ipairs(CARD_COLOUR_TAGS) do
@@ -339,8 +341,17 @@ local function placeCardInBotZone(obj, botSide)
         target = {zonePos.x, zonePos.y + 0.5, zonePos.z}
     end
 
+    -- Count cards of this colour already in the zone to determine the next slot
+    local slotIndex = 0
+    for _, existing in ipairs(zone.getObjects()) do
+        if existing.type == "Card" and existing.hasTag(zoneKey) then
+            slotIndex = slotIndex + 1
+        end
+    end
+    target[3] = target[3] + CARD_TABLEAU_START - slotIndex * CARD_TABLEAU_OFFSET
+
     obj.setPositionSmooth(target, false, false)
-    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone.")
+    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone (slot " .. slotIndex .. ").")
 end
 
 -- ================================================================
@@ -608,7 +619,17 @@ function bot.spawnDeck(botSide)
 
     local lp  = landmarkZone.getPosition()
     deckPos   = {x = lp.x - 4,   y = lp.y, z = lp.z + 6}
-    revealPos = {x = lp.x + 2.5, y = lp.y, z = lp.z + 6}
+    revealPos = {x = lp.x + 4.5, y = lp.y, z = lp.z + 6}
+
+    local cardGUID = Global.getVar("botCharacterCardGUID")
+    if cardGUID then
+        local charCard = getObjectFromGUID(cardGUID)
+        if charCard then
+            charCard.setPositionSmooth({deckPos.x - 7, deckPos.y, deckPos.z}, false, false)
+            charCard.setRotationSmooth({0, 180, 0}, false, false)
+        end
+        Global.setVar("botCharacterCardGUID", nil)
+    end
 
     for i = 1, 12 do
         spawnObjectData({
@@ -644,16 +665,6 @@ function bot.spawnDeck(botSide)
         deck.shuffle()
     end
 
-    -- Move the selected character card next to the decision deck as a reference
-    local cardGUID = Global.getVar("botCharacterCardGUID")
-    if cardGUID then
-        local charCard = getObjectFromGUID(cardGUID)
-        if charCard then
-            charCard.setPositionSmooth({deckPos.x - 4, deckPos.y, deckPos.z}, false, false)
-            charCard.setRotationSmooth({0, 180, 0}, false, false)
-        end
-        Global.setVar("botCharacterCardGUID", nil)
-    end
 end
 
 -- Full bot turn. Call from startBotTurn() in Global.lua.
@@ -686,17 +697,16 @@ function bot.takeTurn(botSide, character, chapterCount)
     if botCoins >= cost and #available > 0 then
         local chosen
         if botRegions == 6 then
-            -- Pick the tile that grants a fortress in the 7th region (conquer win)
-            -- Any landmark gives a fortress, so just take the first available
             chosen = available[1]
-            msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins. Remove " .. cost .. " coins from bot's bag.")
+            msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins.")
         else
             local roll = math.random(6)
             local pick = math.min(roll, #available)
             chosen = available[pick]
-            msg("LANDMARK: Roll d6 = " .. roll .. " → " .. chosen.name .. ". Cost: " .. cost .. " coins. Remove " .. cost .. " coins from bot's bag.")
+            msg("LANDMARK: Roll d6 = " .. roll .. " → " .. chosen.name .. ". Cost: " .. cost .. " coins.")
         end
         placeLandmarkTile(chosen.obj, botSide)
+        players.removeCoins(botPlayer, cost)
         msg("====== BOT TURN END — your turn ======")
         return true
     end

@@ -223,6 +223,11 @@ function setupNewGame()
     end
 end
 
+function onCharacterCardClick(charKey)
+    local menu = getObjectFromGUID("3d0ee5")
+    if menu then menu.call("selectCharacterFromCard", charKey) end
+end
+
 --- Spawns the solo bot's Decision deck (12 encoded cards) in their player area
 function spawnSoloComponents()
     bot.spawnDeck(game.botSide)

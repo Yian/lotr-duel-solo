@@ -404,6 +404,19 @@ function player.addCoins(player_, n)
     Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
 end
 
+function player.removeCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    local toRemove = math.min(n, bag.getQuantity())
+    for i = 1, toRemove do
+        Wait.time(function()
+            chest.putObject(bag.takeObject())
+        end, (i - 1) * 0.2)
+    end
+    Wait.time(function() bag.call("refreshCounter") end, toRemove * 0.2 + 0.3)
+end
+
 function player.getRacesCount(player_)
     local raceCount = 0
     for _, available in pairs(player_.alliances) do
