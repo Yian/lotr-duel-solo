@@ -720,6 +720,8 @@ function onChat(text)
         else
             printToAll("Solo mode is not active.", colors["Red"])
         end
+    elseif text == "!bot token" then
+        bot.debugTakeToken(game.botSide)
     elseif text == "!log" then
         LOGGING = not LOGGING
         Wait.time(function()

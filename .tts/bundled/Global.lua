@@ -764,6 +764,8 @@ function onChat(text)
         else
             printToAll("Solo mode is not active.", colors["Red"])
         end
+    elseif text == "!bot token" then
+        bot.debugTakeToken(game.botSide)
     elseif text == "!log" then
         LOGGING = not LOGGING
         Wait.time(function()
@@ -995,7 +997,12 @@ __bundle_register("bot", function(require, _LOADED, __bundle_register, __bundle_
 -- Physical: moves the selected chapter card automatically. Unit/quest/coin effects announced in chat.
 
 local bot = {}
-local players = require("players")
+local players   = require("players")
+local alliances = require("alliances")
+
+local botTokenCount          = 0    -- race tokens the bot has physically placed
+local botMatchedRaces        = {}   -- races where "2 matching" bonus already triggered
+local botThreeDifferentDone  = false  -- "3 different" bonus is once per game
 
 -- ================================================================
 -- DATA
@@ -1488,6 +1495,95 @@ local function getYellowCoinValue(obj)
     return YELLOW_COIN_VALUES[obj.getGUID()] or 0
 end
 
+local function takeRaceToken(race, destPos)
+    local raceData = alliances[race]
+    if not raceData or not raceData.pos then return end
+    local px, pz = raceData.pos[1], raceData.pos[3]
+    local best, bestY = nil, -math.huge
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.memo == "Alliance" then
+            local p = obj.getPosition()
+            local dx, dz = p.x - px, p.z - pz
+            if dx*dx + dz*dz < 4 then
+                if p.y > bestY then bestY = p.y; best = obj end
+            end
+        end
+    end
+    if best then
+        best.setPositionSmooth(destPos, false, false)
+        best.setRotationSmooth({0, 180, 180}, false, false)
+    else
+        msg("  (no " .. race .. " token found on table)")
+    end
+end
+
+local function getBotRaceCounts(botSide)
+    local zone   = getObjectFromGUID(players[botSide].playZones["Green"])
+    local counts = {}
+    if not zone then return counts end
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" then
+            local race = alliances.getAlliance(obj.getGMNotes())
+            if race then counts[race] = (counts[race] or 0) + 1 end
+        end
+    end
+    return counts
+end
+
+local function resolveGreenCard(obj, botSide)
+    local newRace = alliances.getAlliance(obj.getGMNotes())
+    if not newRace then
+        msg("GREEN card → no race data found (check GMNotes).")
+        return
+    end
+
+    -- card is still in flight (setPositionSmooth is async), so add it manually
+    local counts = getBotRaceCounts(botSide)
+    counts[newRace] = (counts[newRace] or 0) + 1
+
+    local distinct     = {}
+    local newMatchRace = nil
+    for race, n in pairs(counts) do
+        table.insert(distinct, race)
+        if n >= 2 and not botMatchedRaces[race] then newMatchRace = race end
+    end
+
+    -- Destination: left column on bot board (shield/token slots)
+    local lz   = getObjectFromGUID(players[botSide].playZones["Landmark"])
+    local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
+    local dest = {lp.x - 15.15, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+
+    local chosenRace
+    if newMatchRace then
+        chosenRace = newMatchRace
+        botMatchedRaces[newMatchRace] = true
+        msg("GREEN card → 2 matching " .. newMatchRace .. " symbols.")
+        msg("  Reveal top 2 tokens → die roll → bot takes " .. chosenRace .. " token.")
+    elseif #distinct >= 3 and not botThreeDifferentDone then
+        chosenRace = distinct[math.random(#distinct)]
+        botThreeDifferentDone = true
+        msg("GREEN card → 3 different races (" .. table.concat(distinct, ", ") .. ").")
+        msg("  Reveal top token from each pile → die roll → bot takes " .. chosenRace .. " token.")
+    else
+        msg("GREEN card → " .. newRace .. " placed (no token yet — need 2 matching or 3 different).")
+        return
+    end
+
+    takeRaceToken(chosenRace, dest)
+    players.addAlliance(players[botSide], chosenRace)
+    botTokenCount = botTokenCount + 1
+end
+
+function bot.debugTakeToken(botSide)
+    local side = botSide or Global.getVar("game") and Global.getTable("game").botSide or "Red"
+    local lz   = getObjectFromGUID(players[side].playZones["Landmark"])
+    local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
+    local dest = {lp.x - 15.15, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+    takeRaceToken("Elves", dest)
+    botTokenCount = botTokenCount + 1
+    msg("DEBUG: placed Elves token (slot " .. (botTokenCount - 1) .. ")")
+end
+
 local function announceCardEffect(card, botSide)
     local hint = card.colorHint
     local obj  = card.obj
@@ -1509,9 +1605,7 @@ local function announceCardEffect(card, botSide)
     elseif hint == "Blue" then
         advanceQuestTrack(botSide)
     elseif hint == "Green" then
-        msg("GREEN card → bot takes a Race token.")
-        msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
-        msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+        resolveGreenCard(obj, botSide)
     elseif hint == "Yellow" then
         local coinVal = getYellowCoinValue(obj)
         if coinVal > 0 then
@@ -1527,9 +1621,7 @@ local function announceCardEffect(card, botSide)
             msg("RED (preferred) card → place all available units:")
             advisePlacement(botSide, 2)
         elseif isGreen then
-            msg("GREEN (preferred) card → bot takes a Race token.")
-            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
-            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+            resolveGreenCard(obj, botSide)
         elseif isYellow then
             local coinVal = getYellowCoinValue(obj)
             if coinVal > 0 then
@@ -1557,9 +1649,7 @@ local function announceCardEffect(card, botSide)
             msg("RED card → place all available units:")
             advisePlacement(botSide, 2)
         elseif isGreen then
-            msg("GREEN card → bot takes a Race token.")
-            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
-            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+            resolveGreenCard(obj, botSide)
         else
             msg("Play: " .. card.desc .. " — resolve its effect.")
         end
@@ -1601,6 +1691,9 @@ end
 -- TTS auto-stacks them into a Deck; we shuffle it once it settles.
 -- Must be called from within a coroutine (uses the global wait()).
 function bot.spawnDeck(botSide)
+    botTokenCount         = 0
+    botMatchedRaces       = {}
+    botThreeDifferentDone = false
     local botData      = players[botSide]
     local landmarkZone = getObjectFromGUID(botData.playZones["Landmark"])
     if not landmarkZone then
@@ -1771,6 +1864,192 @@ end
 
 return bot
 
+end)
+__bundle_register("alliances", function(require, _LOADED, __bundle_register, __bundle_modules)
+--- Alliance management module for handling race alliances and their abilities
+local alliances = {
+    ["Dwarves"] = {bag = "43fbbc", pos = {-7.38, 2, 13.80}, abils = {}},
+    ["Elves"] = {bag = "b83a2f", pos = {-4.46, 2, 13.96}, abils = {}},
+    ["Hobbits"] = {bag = "dca372", pos = {-1.54, 2, 14.18}, abils = {}},
+    ["Humans"] = {bag = "734d6a", pos = {1.39, 2, 14.16}, abils = {}},
+    ["Ents"] = {bag = "45fa8b", pos = {4.32, 2, 13.99}, abils = {}},
+    ["Wizards"] = {bag = "5163f9", pos = {7.24, 2, 13.82}, abils = {}},
+}
+
+local alliance = {}
+
+local raceMap = {"Elves", "Dwarves", "Hobbits", "Humans", "Ents", "Wizards"}
+
+-- Alliance abilities configuration table
+local allianceAbilities = {
+    ["Elves"] = {
+        {name = "Turn", color = "Yellow", passive = true},
+        {name = "AnyRegion", color = "Red", passive = true},
+        {name = "Skill", color = nil, passive = false}
+    },
+    ["Dwarves"] = {
+        {name = "NoCost", color = "Landmark", passive = true},
+        {name = "Turn", color = "Landmark", passive = true},
+        {name = "Movements", color = "Green", passive = true}
+    },
+    ["Hobbits"] = {
+        {name = "Eagle", color = nil, passive = false},
+        {name = "NewUnit", color = "Blue", passive = true},
+        {name = "Chaining", color = nil, passive = false}
+    },
+    ["Humans"] = {
+        {name = "Quest", amount = 1, color = "Yellow", passive = true},
+        {name = "AddUnit", color = "Red", passive = true},
+        {name = "SellMultiplier", color = nil, passive = false}
+    },
+    ["Ents"] = {
+        {name = "Turn", color = nil, passive = false},
+        {name = "FortDestroy", color = nil, passive = false},
+        {name = "TripleManeuver", color = nil, passive = false}
+    },
+    ["Wizards"] = {
+        {name = "Quest", amount = 2, color = nil, passive = false},
+        {name = "Units", color = nil, passive = false},
+        {name = "PlayDiscard", color = nil, passive = false}
+    }
+}
+
+--- Deals alliance tokens from their bags to the board
+function alliance.deal()
+    local colors = require("colors")
+    for name, race in pairs(alliances) do
+        local bag = getObjectFromGUID(race.bag)
+        if not bag then broadcastToAll("Bag with " .. name .. " not found", colors["Yellow"]) return end
+        -- Shuffle the bag and take all tokens
+        bag.shuffle()
+        wait(0.1)
+        for _, token in ipairs(bag.getObjects()) do
+            local obj = bag.takeObject({position = race.pos, rotation = {0, 180, 0}, smooth = false})
+            obj.memo = "Alliance"
+            --wait(0.1)
+        end
+        bag.destruct()
+    end
+end
+
+function alliance.getAbility(race, index)
+    return allianceAbilities[race] and allianceAbilities[race][index]
+end
+
+function alliance.getAbilityName(race, index)
+    local abilityData = allianceAbilities[race] and allianceAbilities[race][index]
+    return abilityData and abilityData.name
+end
+
+function alliance.getAbilityColor(race, abilityName)
+    local abilities = allianceAbilities[race]
+    if not abilities then return nil end
+
+    for _, ability in ipairs(abilities) do
+        if ability.name == abilityName and ability.passive then
+            return ability.color
+        end
+    end
+    return nil
+end
+
+function alliance.getAlliance(index)
+    return raceMap[tonumber(index)]
+end
+
+setmetatable(alliances, { __index = alliance})
+
+return alliances
+end)
+__bundle_register("colors", function(require, _LOADED, __bundle_register, __bundle_modules)
+--- Color definitions for the game including UI colors, card colors, region colors, landmarks, and skills
+-- This table contains all the color constants used throughout the game for consistency
+colors = {
+    ["Yellow"] = Color.new(1, 206 /255, 0),
+    ["Red"] = Color.new(1, 49 /255, 49 /255),
+    ["Light Red"] = Color.new(1, 71 /255, 77 /255),
+    ["Blue"] = Color.new(94 /255, 128 /255, 242 /255),
+    ["Green"] = Color.new(80 /255, 200 /255, 120 /255),
+    ["Light Green"] = Color.new(128 /255, 237 /255, 128 /255),
+    ["Purple"] = Color.new(206 /255, 128 /255, 1),
+    ["Pink"] = Color.new(1, 105 /255, 180 /255),
+    ["Golden"] = Color.new(255 /255, 179 /255, 39 /255),
+    ["Silver"] = Color.new(220 /255, 220 /255, 220 /255),
+    ["Gray"] = Color.new(160 /255, 160 /255, 160 /255),
+    ["Brown"] = Color.new(101 /255, 67 /255, 33 /255),
+    ["Black"] = "Black",
+    cards = {
+        ["Skill"] = "DCDCDC", --"DBD6CE",
+        ["Red"] = "F44B42",
+        ["Blue"] = "598FE0",
+        ["Yellow"] = "FFCE00",
+        ["Green"] = "79CE58", --"77CC5F",
+        ["Landmark"] = "EAE5DC",
+        ["Allies"] = "72A0EA",
+    },
+    regions = {
+        ["Lindon"] = "5FAAB2",
+        ["Arnor"] = "444444",
+        ["Rhovanion"] = "6CAC59",
+        ["Rohan"] = "376628",
+        ["Gondor"] = "32509B",
+        ["Enedwaith"] = "A92F3C",
+        ["Mordor"] = "B83526",
+    },
+    landmarks = {
+        ["Barad-Dûr"] = "DB4032",
+        ["Helm’s Deep"] = "6786D2",
+        ["Isengard"] = "5D6D7E",
+        ["Bree"] = "63D869",
+        ["Erebor"] = "3498DB",
+        ["Minas Tirith"] = "F39C12",
+        ["Grey Havens"] = "F1C40F",
+        ["The Shire"] = "27AE60",
+        ["Grond"] = "34495E"
+    },
+    skills = {
+        ["Ruse"] = "606060",
+        ["Strength"] = "26AEF2",
+        ["Courage"] = "E84022",
+        ["Knowledge"] = "00CE6A",
+        ["Leadership"] = "CC4BBA"
+    },
+    allies = {
+        ["Sauron"] = "EE1D23",
+        ["Fellowship"] = "FDE803"
+    }
+}
+
+-- Function to get a color by name
+function colors.getColor(name)
+    return colors[name]
+end
+
+-- Function to blend two colors
+function colors.blend(color1, color2, ratio)
+    local r = color1.r * (1 - ratio) + color2.r * ratio
+    local g = color1.g * (1 - ratio) + color2.g * ratio
+    local b = color1.b * (1 - ratio) + color2.b * ratio
+    return Color.new(r, g, b)
+end
+
+-- Function to lighten a color
+function colors.lighten(color, amount)
+    local r = math.min(color.r + amount, 1)
+    local g = math.min(color.g + amount, 1)
+    local b = math.min(color.b + amount, 1)
+    return Color.new(r, g, b)
+end
+
+-- Function to darken a color
+function colors.darken(color, amount)
+    local r = math.max(color.r - amount, 0)
+    local g = math.max(color.g - amount, 0)
+    local b = math.max(color.b - amount, 0)
+    return Color.new(r, g, b)
+end
+
+return colors
 end)
 __bundle_register("players", function(require, _LOADED, __bundle_register, __bundle_modules)
 local players = {
@@ -3810,192 +4089,6 @@ function table.indexOf(t, value)
 end
 
 return sounds
-end)
-__bundle_register("alliances", function(require, _LOADED, __bundle_register, __bundle_modules)
---- Alliance management module for handling race alliances and their abilities
-local alliances = {
-    ["Dwarves"] = {bag = "43fbbc", pos = {-7.38, 2, 13.80}, abils = {}},
-    ["Elves"] = {bag = "b83a2f", pos = {-4.46, 2, 13.96}, abils = {}},
-    ["Hobbits"] = {bag = "dca372", pos = {-1.54, 2, 14.18}, abils = {}},
-    ["Humans"] = {bag = "734d6a", pos = {1.39, 2, 14.16}, abils = {}},
-    ["Ents"] = {bag = "45fa8b", pos = {4.32, 2, 13.99}, abils = {}},
-    ["Wizards"] = {bag = "5163f9", pos = {7.24, 2, 13.82}, abils = {}},
-}
-
-local alliance = {}
-
-local raceMap = {"Elves", "Dwarves", "Hobbits", "Humans", "Ents", "Wizards"}
-
--- Alliance abilities configuration table
-local allianceAbilities = {
-    ["Elves"] = {
-        {name = "Turn", color = "Yellow", passive = true},
-        {name = "AnyRegion", color = "Red", passive = true},
-        {name = "Skill", color = nil, passive = false}
-    },
-    ["Dwarves"] = {
-        {name = "NoCost", color = "Landmark", passive = true},
-        {name = "Turn", color = "Landmark", passive = true},
-        {name = "Movements", color = "Green", passive = true}
-    },
-    ["Hobbits"] = {
-        {name = "Eagle", color = nil, passive = false},
-        {name = "NewUnit", color = "Blue", passive = true},
-        {name = "Chaining", color = nil, passive = false}
-    },
-    ["Humans"] = {
-        {name = "Quest", amount = 1, color = "Yellow", passive = true},
-        {name = "AddUnit", color = "Red", passive = true},
-        {name = "SellMultiplier", color = nil, passive = false}
-    },
-    ["Ents"] = {
-        {name = "Turn", color = nil, passive = false},
-        {name = "FortDestroy", color = nil, passive = false},
-        {name = "TripleManeuver", color = nil, passive = false}
-    },
-    ["Wizards"] = {
-        {name = "Quest", amount = 2, color = nil, passive = false},
-        {name = "Units", color = nil, passive = false},
-        {name = "PlayDiscard", color = nil, passive = false}
-    }
-}
-
---- Deals alliance tokens from their bags to the board
-function alliance.deal()
-    local colors = require("colors")
-    for name, race in pairs(alliances) do
-        local bag = getObjectFromGUID(race.bag)
-        if not bag then broadcastToAll("Bag with " .. name .. " not found", colors["Yellow"]) return end
-        -- Shuffle the bag and take all tokens
-        bag.shuffle()
-        wait(0.1)
-        for _, token in ipairs(bag.getObjects()) do
-            local obj = bag.takeObject({position = race.pos, rotation = {0, 180, 0}, smooth = false})
-            obj.memo = "Alliance"
-            --wait(0.1)
-        end
-        bag.destruct()
-    end
-end
-
-function alliance.getAbility(race, index)
-    return allianceAbilities[race] and allianceAbilities[race][index]
-end
-
-function alliance.getAbilityName(race, index)
-    local abilityData = allianceAbilities[race] and allianceAbilities[race][index]
-    return abilityData and abilityData.name
-end
-
-function alliance.getAbilityColor(race, abilityName)
-    local abilities = allianceAbilities[race]
-    if not abilities then return nil end
-
-    for _, ability in ipairs(abilities) do
-        if ability.name == abilityName and ability.passive then
-            return ability.color
-        end
-    end
-    return nil
-end
-
-function alliance.getAlliance(index)
-    return raceMap[tonumber(index)]
-end
-
-setmetatable(alliances, { __index = alliance})
-
-return alliances
-end)
-__bundle_register("colors", function(require, _LOADED, __bundle_register, __bundle_modules)
---- Color definitions for the game including UI colors, card colors, region colors, landmarks, and skills
--- This table contains all the color constants used throughout the game for consistency
-colors = {
-    ["Yellow"] = Color.new(1, 206 /255, 0),
-    ["Red"] = Color.new(1, 49 /255, 49 /255),
-    ["Light Red"] = Color.new(1, 71 /255, 77 /255),
-    ["Blue"] = Color.new(94 /255, 128 /255, 242 /255),
-    ["Green"] = Color.new(80 /255, 200 /255, 120 /255),
-    ["Light Green"] = Color.new(128 /255, 237 /255, 128 /255),
-    ["Purple"] = Color.new(206 /255, 128 /255, 1),
-    ["Pink"] = Color.new(1, 105 /255, 180 /255),
-    ["Golden"] = Color.new(255 /255, 179 /255, 39 /255),
-    ["Silver"] = Color.new(220 /255, 220 /255, 220 /255),
-    ["Gray"] = Color.new(160 /255, 160 /255, 160 /255),
-    ["Brown"] = Color.new(101 /255, 67 /255, 33 /255),
-    ["Black"] = "Black",
-    cards = {
-        ["Skill"] = "DCDCDC", --"DBD6CE",
-        ["Red"] = "F44B42",
-        ["Blue"] = "598FE0",
-        ["Yellow"] = "FFCE00",
-        ["Green"] = "79CE58", --"77CC5F",
-        ["Landmark"] = "EAE5DC",
-        ["Allies"] = "72A0EA",
-    },
-    regions = {
-        ["Lindon"] = "5FAAB2",
-        ["Arnor"] = "444444",
-        ["Rhovanion"] = "6CAC59",
-        ["Rohan"] = "376628",
-        ["Gondor"] = "32509B",
-        ["Enedwaith"] = "A92F3C",
-        ["Mordor"] = "B83526",
-    },
-    landmarks = {
-        ["Barad-Dûr"] = "DB4032",
-        ["Helm’s Deep"] = "6786D2",
-        ["Isengard"] = "5D6D7E",
-        ["Bree"] = "63D869",
-        ["Erebor"] = "3498DB",
-        ["Minas Tirith"] = "F39C12",
-        ["Grey Havens"] = "F1C40F",
-        ["The Shire"] = "27AE60",
-        ["Grond"] = "34495E"
-    },
-    skills = {
-        ["Ruse"] = "606060",
-        ["Strength"] = "26AEF2",
-        ["Courage"] = "E84022",
-        ["Knowledge"] = "00CE6A",
-        ["Leadership"] = "CC4BBA"
-    },
-    allies = {
-        ["Sauron"] = "EE1D23",
-        ["Fellowship"] = "FDE803"
-    }
-}
-
--- Function to get a color by name
-function colors.getColor(name)
-    return colors[name]
-end
-
--- Function to blend two colors
-function colors.blend(color1, color2, ratio)
-    local r = color1.r * (1 - ratio) + color2.r * ratio
-    local g = color1.g * (1 - ratio) + color2.g * ratio
-    local b = color1.b * (1 - ratio) + color2.b * ratio
-    return Color.new(r, g, b)
-end
-
--- Function to lighten a color
-function colors.lighten(color, amount)
-    local r = math.min(color.r + amount, 1)
-    local g = math.min(color.g + amount, 1)
-    local b = math.min(color.b + amount, 1)
-    return Color.new(r, g, b)
-end
-
--- Function to darken a color
-function colors.darken(color, amount)
-    local r = math.max(color.r - amount, 0)
-    local g = math.max(color.g - amount, 0)
-    local b = math.max(color.b - amount, 0)
-    return Color.new(r, g, b)
-end
-
-return colors
 end)
 __bundle_register("allies", function(require, _LOADED, __bundle_register, __bundle_modules)
 local allies = {}

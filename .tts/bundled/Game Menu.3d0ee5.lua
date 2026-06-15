@@ -398,6 +398,7 @@ function setupChapter(color, input)
     if input ~= "-1" then return end
 
     if selectedCharCardObj then
+        selectedCharCardObj.highlightOff()
         Global.setVar("botCharacterCardGUID", selectedCharCardObj.getGUID())
     end
     for _, obj in pairs(charCardObjs) do
@@ -838,12 +839,14 @@ function selectCharacterFromCard(charKey)
     if selectedCharCardObj then
         local p = selectedCharCardObj.getPosition()
         selectedCharCardObj.setPositionSmooth({p.x, 2.1, p.z}, false, false)
+        selectedCharCardObj.highlightOff()
     end
     setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
     selectedCharCardObj   = charCardObjs[charKey]
     if selectedCharCardObj then
         local p = selectedCharCardObj.getPosition()
         selectedCharCardObj.setPositionSmooth({p.x, 2.8, p.z}, false, false)
+        selectedCharCardObj.highlightOn({1.0, 0.1, 0.1})
     end
 end
 

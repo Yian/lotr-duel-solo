@@ -2,7 +2,12 @@
 -- Physical: moves the selected chapter card automatically. Unit/quest/coin effects announced in chat.
 
 local bot = {}
-local players = require("players")
+local players   = require("players")
+local alliances = require("alliances")
+
+local botTokenCount          = 0    -- race tokens the bot has physically placed
+local botMatchedRaces        = {}   -- races where "2 matching" bonus already triggered
+local botThreeDifferentDone  = false  -- "3 different" bonus is once per game
 
 -- ================================================================
 -- DATA
@@ -495,6 +500,95 @@ local function getYellowCoinValue(obj)
     return YELLOW_COIN_VALUES[obj.getGUID()] or 0
 end
 
+local function takeRaceToken(race, destPos)
+    local raceData = alliances[race]
+    if not raceData or not raceData.pos then return end
+    local px, pz = raceData.pos[1], raceData.pos[3]
+    local best, bestY = nil, -math.huge
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.memo == "Alliance" then
+            local p = obj.getPosition()
+            local dx, dz = p.x - px, p.z - pz
+            if dx*dx + dz*dz < 4 then
+                if p.y > bestY then bestY = p.y; best = obj end
+            end
+        end
+    end
+    if best then
+        best.setPositionSmooth(destPos, false, false)
+        best.setRotationSmooth({0, 180, 180}, false, false)
+    else
+        msg("  (no " .. race .. " token found on table)")
+    end
+end
+
+local function getBotRaceCounts(botSide)
+    local zone   = getObjectFromGUID(players[botSide].playZones["Green"])
+    local counts = {}
+    if not zone then return counts end
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" then
+            local race = alliances.getAlliance(obj.getGMNotes())
+            if race then counts[race] = (counts[race] or 0) + 1 end
+        end
+    end
+    return counts
+end
+
+local function resolveGreenCard(obj, botSide)
+    local newRace = alliances.getAlliance(obj.getGMNotes())
+    if not newRace then
+        msg("GREEN card → no race data found (check GMNotes).")
+        return
+    end
+
+    -- card is still in flight (setPositionSmooth is async), so add it manually
+    local counts = getBotRaceCounts(botSide)
+    counts[newRace] = (counts[newRace] or 0) + 1
+
+    local distinct     = {}
+    local newMatchRace = nil
+    for race, n in pairs(counts) do
+        table.insert(distinct, race)
+        if n >= 2 and not botMatchedRaces[race] then newMatchRace = race end
+    end
+
+    -- Destination: left column on bot board (shield/token slots)
+    local lz   = getObjectFromGUID(players[botSide].playZones["Landmark"])
+    local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
+    local dest = {lp.x - 15.15, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+
+    local chosenRace
+    if newMatchRace then
+        chosenRace = newMatchRace
+        botMatchedRaces[newMatchRace] = true
+        msg("GREEN card → 2 matching " .. newMatchRace .. " symbols.")
+        msg("  Reveal top 2 tokens → die roll → bot takes " .. chosenRace .. " token.")
+    elseif #distinct >= 3 and not botThreeDifferentDone then
+        chosenRace = distinct[math.random(#distinct)]
+        botThreeDifferentDone = true
+        msg("GREEN card → 3 different races (" .. table.concat(distinct, ", ") .. ").")
+        msg("  Reveal top token from each pile → die roll → bot takes " .. chosenRace .. " token.")
+    else
+        msg("GREEN card → " .. newRace .. " placed (no token yet — need 2 matching or 3 different).")
+        return
+    end
+
+    takeRaceToken(chosenRace, dest)
+    players.addAlliance(players[botSide], chosenRace)
+    botTokenCount = botTokenCount + 1
+end
+
+function bot.debugTakeToken(botSide)
+    local side = botSide or Global.getVar("game") and Global.getTable("game").botSide or "Red"
+    local lz   = getObjectFromGUID(players[side].playZones["Landmark"])
+    local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
+    local dest = {lp.x - 15.15, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+    takeRaceToken("Elves", dest)
+    botTokenCount = botTokenCount + 1
+    msg("DEBUG: placed Elves token (slot " .. (botTokenCount - 1) .. ")")
+end
+
 local function announceCardEffect(card, botSide)
     local hint = card.colorHint
     local obj  = card.obj
@@ -516,9 +610,7 @@ local function announceCardEffect(card, botSide)
     elseif hint == "Blue" then
         advanceQuestTrack(botSide)
     elseif hint == "Green" then
-        msg("GREEN card → bot takes a Race token.")
-        msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
-        msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+        resolveGreenCard(obj, botSide)
     elseif hint == "Yellow" then
         local coinVal = getYellowCoinValue(obj)
         if coinVal > 0 then
@@ -534,9 +626,7 @@ local function announceCardEffect(card, botSide)
             msg("RED (preferred) card → place all available units:")
             advisePlacement(botSide, 2)
         elseif isGreen then
-            msg("GREEN (preferred) card → bot takes a Race token.")
-            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
-            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+            resolveGreenCard(obj, botSide)
         elseif isYellow then
             local coinVal = getYellowCoinValue(obj)
             if coinVal > 0 then
@@ -564,9 +654,7 @@ local function announceCardEffect(card, botSide)
             msg("RED card → place all available units:")
             advisePlacement(botSide, 2)
         elseif isGreen then
-            msg("GREEN card → bot takes a Race token.")
-            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
-            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+            resolveGreenCard(obj, botSide)
         else
             msg("Play: " .. card.desc .. " — resolve its effect.")
         end
@@ -608,6 +696,9 @@ end
 -- TTS auto-stacks them into a Deck; we shuffle it once it settles.
 -- Must be called from within a coroutine (uses the global wait()).
 function bot.spawnDeck(botSide)
+    botTokenCount         = 0
+    botMatchedRaces       = {}
+    botThreeDifferentDone = false
     local botData      = players[botSide]
     local landmarkZone = getObjectFromGUID(botData.playZones["Landmark"])
     if not landmarkZone then
