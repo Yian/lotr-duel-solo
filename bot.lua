@@ -493,7 +493,15 @@ local function announceCardEffect(card, botSide)
         msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
         msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
     elseif hint == "Yellow" then
-        msg("YELLOW card → bot collects coins. Bot NEVER discards a card for coins.")
+        local desc    = obj and obj.getDescription() or "nil"
+        local coinVal = tonumber(desc) or 0
+        msg("DEBUG yellow: desc='" .. desc .. "' coinVal=" .. coinVal)
+        if coinVal > 0 then
+            players.addCoins(players[botSide], coinVal)
+            msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
+        else
+            msg("YELLOW card → bot collects coins (set Description on card to automate).")
+        end
     elseif hint == "Preferred" then
         if isBlue then
             advanceQuestTrack(botSide)
@@ -505,12 +513,40 @@ local function announceCardEffect(card, botSide)
             msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
             msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
         elseif isYellow then
-            msg("YELLOW (preferred) card → bot collects coins.")
+            local coinVal = tonumber(obj and obj.getDescription()) or 0
+            if coinVal > 0 then
+                players.addCoins(players[botSide], coinVal)
+                msg("YELLOW (preferred) card → bot takes " .. coinVal .. " coin(s) from supply.")
+            else
+                msg("YELLOW (preferred) card → bot collects coins (set GMNotes on card to automate).")
+            end
         else
             msg("PREFERRED card — resolve per its actual color.")
         end
     else
-        msg("Play: " .. card.desc .. " — resolve its effect.")
+        -- Fallback: card was picked with no color priority match — derive effect from its actual tags.
+        if isYellow then
+            local desc    = obj and obj.getDescription() or "nil"
+            local coinVal = tonumber(desc) or 0
+
+            if coinVal > 0 then
+                players.addCoins(players[botSide], coinVal)
+                msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
+            else
+                msg("YELLOW card → bot collects coins (set Description on card to automate).")
+            end
+        elseif isBlue then
+            advanceQuestTrack(botSide)
+        elseif isRed then
+            msg("RED card → place all available units:")
+            advisePlacement(botSide, 2)
+        elseif isGreen then
+            msg("GREEN card → bot takes a Race token.")
+            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
+            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+        else
+            msg("Play: " .. card.desc .. " — resolve its effect.")
+        end
     end
 end
 
@@ -607,6 +643,9 @@ function bot.takeTurn(botSide, character, chapterCount)
 
     local sideName = botSide == "Red" and "Sauron" or "Fellowship"
     msg("====== BOT TURN (" .. character .. " / " .. sideName .. ") ======")
+
+    -- Flip any cards the player uncovered on their turn before evaluating options.
+    flipUncoveredCards()
 
     -- Step 1: Landmark purchase check
     local botPlayer  = players[botSide]

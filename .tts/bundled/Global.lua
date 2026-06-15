@@ -1481,7 +1481,15 @@ local function announceCardEffect(card, botSide)
         msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
         msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
     elseif hint == "Yellow" then
-        msg("YELLOW card → bot collects coins. Bot NEVER discards a card for coins.")
+        local desc    = obj and obj.getDescription() or "nil"
+        local coinVal = tonumber(desc) or 0
+
+        if coinVal > 0 then
+            players.addCoins(players[botSide], coinVal)
+            msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
+        else
+            msg("YELLOW card → bot collects coins (set Description on card to automate).")
+        end
     elseif hint == "Preferred" then
         if isBlue then
             advanceQuestTrack(botSide)
@@ -1493,12 +1501,40 @@ local function announceCardEffect(card, botSide)
             msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
             msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
         elseif isYellow then
-            msg("YELLOW (preferred) card → bot collects coins.")
+            local coinVal = tonumber(obj and obj.getDescription()) or 0
+            if coinVal > 0 then
+                players.addCoins(players[botSide], coinVal)
+                msg("YELLOW (preferred) card → bot takes " .. coinVal .. " coin(s) from supply.")
+            else
+                msg("YELLOW (preferred) card → bot collects coins (set GMNotes on card to automate).")
+            end
         else
             msg("PREFERRED card — resolve per its actual color.")
         end
     else
-        msg("Play: " .. card.desc .. " — resolve its effect.")
+        -- Fallback: card was picked with no color priority match — derive effect from its actual tags.
+        if isYellow then
+            local desc    = obj and obj.getDescription() or "nil"
+            local coinVal = tonumber(desc) or 0
+    
+            if coinVal > 0 then
+                players.addCoins(players[botSide], coinVal)
+                msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
+            else
+                msg("YELLOW card → bot collects coins (set Description on card to automate).")
+            end
+        elseif isBlue then
+            advanceQuestTrack(botSide)
+        elseif isRed then
+            msg("RED card → place all available units:")
+            advisePlacement(botSide, 2)
+        elseif isGreen then
+            msg("GREEN card → bot takes a Race token.")
+            msg("  2 matching symbols: reveal top 2 from pile, roll die to choose.")
+            msg("  3 different symbols: reveal top from each of 3 piles, roll die to choose.")
+        else
+            msg("Play: " .. card.desc .. " — resolve its effect.")
+        end
     end
 end
 
@@ -1595,6 +1631,9 @@ function bot.takeTurn(botSide, character, chapterCount)
 
     local sideName = botSide == "Red" and "Sauron" or "Fellowship"
     msg("====== BOT TURN (" .. character .. " / " .. sideName .. ") ======")
+
+    -- Flip any cards the player uncovered on their turn before evaluating options.
+    flipUncoveredCards()
 
     -- Step 1: Landmark purchase check
     local botPlayer  = players[botSide]
@@ -1729,11 +1768,11 @@ local players = {
             ["Wizards"] = false,
             ["Eagles"] = false
         },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Purple"] = {}, ["Landmark"] = {}},
         movesLeft = 0,
         newRegion = "",
         skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
+        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Purple"] = "f2db0e", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
         coinBag = "292fbe",
         tracker = {guid = "e96f15", posX = "-5.56", offset = 0.837},
         fontColor = "Yellow"
@@ -1772,11 +1811,11 @@ local players = {
             ["The Shire"] = false,
             ["Grond"] = false
         },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Purple"] = {}, ["Landmark"] = {}},
         movesLeft = 0,
         newRegion = "",
         skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
+        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Purple"] = "366560", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
         coinBag = "6f7684",
         tracker = {guid = "cec60a", posX = "-11.48", offset = 0.83},
         fontColor = "Black"
@@ -2086,6 +2125,20 @@ end
 
 function player.getCoinCount(player_)
     return getObjectFromGUID(player_.coinBag).getQuantity()
+end
+
+local COIN_CHEST_GUID = "7406d0"
+
+function player.addCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    for i = 1, n do
+        Wait.time(function()
+            local coin = chest.takeObject({smooth = false, position = bag.getPosition()})
+            if coin then bag.putObject(coin) end
+        end, (i - 1) * 0.15)
+    end
 end
 
 function player.getRacesCount(player_)
