@@ -1013,18 +1013,29 @@ local SOLO_CHARACTERS = {
 -- priority = ordered list of preferred colors; "Preferred" = character's own preferred color(s).
 -- repeat_ = symbol that triggers a repeat turn if it matches the character's repeatSym.
 local DECISION_CARDS = {
-    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"},     repeat_ = "ring" },
-    { dir = "RL", priority = {"Red",       "BlueRed", "Preferred"}, repeat_ = "ring" },
-    { dir = "LR", priority = {"BlueRed",   "Green",   "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"Preferred", "Red",     "BlueRed"},   repeat_ = "ring" },
-    { dir = "LR", priority = {"BlueRed",   "Green",   "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"Preferred", "Red",     "BlueRed"},   repeat_ = "ring" },
-    { dir = "LR", priority = {"BlueRed",   "Red",     "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"Preferred", "Green",   "BlueRed"},   repeat_ = "ring" },
-    { dir = "LR", priority = {"Green",     "Red",     "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"Preferred", "Green",   "Red"},        repeat_ = "ring" },
-    { dir = "LR", priority = {"Green",     "Red",     "Preferred"}, repeat_ = "ring" },
-    { dir = "RL", priority = {"Preferred", "Green",   "Red"},        repeat_ = "ring" },
+    -- 1-3
+    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+
+    -- 4-5
+    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+
+    -- 6
+    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"}, repeat_ = "ring" },
+
+    -- 7-9
+    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = "ring" },
+
+    -- 10-11
+    { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+    { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = "ring" },
+
+    -- 12
+    { dir = "RL", priority = {"Preferred", "BlueGreen", "RedPurple"}, repeat_ = "ring" },
 }
 
 local LANDMARK_SLOT_GUIDS = {"cccc28", "16ed95", "25ca85"}
@@ -1079,39 +1090,62 @@ local function findPhysDeck()
     return nil
 end
 
--- Look up decision card data from a Card object's CardID (23000–23011).
-local function getDecisionFromCard(card)
-    local ok, data = pcall(function() return card.getData() end)
-    if ok and data and data.CardID then
-        local idx = tonumber(data.CardID) - 23000 + 1
-        if idx >= 1 and idx <= #DECISION_CARDS then
-            return DECISION_CARDS[idx], idx
+-- Find the face-up discard pile (Card or Deck) near revealPos.
+-- Cards auto-stack in TTS so this may be a Deck after 2+ draws.
+local function findPhysDiscard()
+    if not revealPos then return nil end
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Deck" or obj.type == "Card" then
+            local pos = obj.getPosition()
+            if math.abs(pos.x - revealPos.x) + math.abs(pos.z - revealPos.z) < 4 then
+                if obj.getRotation().z <= 90 then
+                    return obj
+                end
+            end
         end
+    end
+    return nil
+end
+
+-- Look up decision card data from the GMNotes field set at spawn time.
+local function getDecisionFromCard(card)
+    local idx = tonumber(card.getGMNotes())
+    if idx and idx >= 1 and idx <= #DECISION_CARDS then
+        return DECISION_CARDS[idx], idx
     end
     return nil, nil
 end
 
--- Draw the next decision card: takes from the physical Deck and flips it face-up.
--- Returns (cardData, cardIdx) or (nil, nil) if deck exhausted (queues reshuffle).
-local function drawCard()
+-- Draw the next decision card and call callback(cardData, cardIdx) when ready.
+-- If the deck is empty, reshuffles the discard pile first (same turn, ~3s delay).
+local function drawCard(callback)
     local deck = findPhysDeck()
 
     if not deck then
-        -- Deck exhausted → move discard back and re-stack
-        if #soloDiscardObjs == 0 then return nil, nil end
+        -- Cards auto-stack at revealPos into a Deck, destroying individual Card refs.
+        -- Find the actual physical discard pile rather than relying on soloDiscardObjs.
+        local discard = findPhysDiscard()
+        if not discard then callback(nil, nil); return end
         msg("Decision deck empty — reshuffling.")
-        for i, card in ipairs(soloDiscardObjs) do
-            if card and not card.isDestroyed() then
-                if not card.is_face_down then card.flip() end
-                card.setPositionSmooth({deckPos.x, deckPos.y + 0.3 + i * 0.05, deckPos.z}, false, false)
-            end
-        end
+        discard.flip()
+        discard.setPositionSmooth({deckPos.x, deckPos.y + 0.3, deckPos.z}, false, false)
         soloDiscardObjs = {}
-        Wait.time(function()
-            local d = findPhysDeck()
-            if d and d.type == "Deck" then d.shuffle() end
-        end, 2.0)
-        return nil, nil
+        -- Wait until the flipped pile appears at deckPos as a Deck, then shuffle and draw.
+        -- Single-card discard never forms a Deck — timeout fallback handles that case.
+        Wait.condition(
+            function()
+                local d = findPhysDeck()
+                if d and d.type == "Deck" then d.shuffle() end
+                Wait.time(function() drawCard(callback) end, 1.0)
+            end,
+            function()
+                local d = findPhysDeck()
+                return d ~= nil and d.type == "Deck"
+            end,
+            6.0,
+            function() drawCard(callback) end
+        )
+        return
     end
 
     local card
@@ -1129,9 +1163,9 @@ local function drawCard()
         end, 0.6)
     end
 
-    if not card then return nil, nil end
+    if not card then callback(nil, nil); return end
     table.insert(soloDiscardObjs, card)
-    return getDecisionFromCard(card)
+    callback(getDecisionFromCard(card))
 end
 
 -- ================================================================
@@ -1208,6 +1242,10 @@ local function cardMatchesPriority(obj, priorityColor, preferred)
         return false
     elseif priorityColor == "BlueRed" then
         return obj.hasTag("Blue") or obj.hasTag("Red")
+    elseif priorityColor == "BlueGreen" then
+        return obj.hasTag("Blue") or obj.hasTag("Green")
+    elseif priorityColor == "RedPurple" then
+        return obj.hasTag("Red") or obj.hasTag("Purple")
     else
         return obj.hasTag(priorityColor)
     end
@@ -1249,7 +1287,7 @@ local function findBotCard(decision, charData, chapterCount)
     return { desc = "any card — 1st from " .. side .. nameHint .. " (no priority match)", colorHint = nil, obj = first and first.obj }
 end
 
-local CARD_COLOUR_TAGS = {"Red", "Blue", "Green", "Yellow", "Skill"}
+local CARD_COLOUR_TAGS = {"Red", "Blue", "Green", "Yellow", "Purple", "Skill"}
 
 local function getCardZoneKey(obj)
     for _, colour in ipairs(CARD_COLOUR_TAGS) do
@@ -1515,7 +1553,8 @@ function bot.spawnDeck(botSide)
     for i = 1, 12 do
         spawnObjectData({
             data = {
-                Name   = "Card",
+                Name    = "Card",
+                GMNotes = tostring(i),
                 CardID = 23000 + (i - 1),
                 CustomDeck = {
                     ["230"] = {
@@ -1588,37 +1627,38 @@ function bot.takeTurn(botSide, character, chapterCount)
         return true
     end
 
-    -- Step 2: Draw Decision card (physically moves it to revealPos and flips it)
-    local decision, cardIdx = drawCard()
-    if not decision then
-        msg("No Decision cards available. Bot passes.")
-        msg("====== BOT TURN END — your turn ======")
-        return true
-    end
-    msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
-
-    -- Pause so the card flip is visible before the chapter card action
-    Wait.time(function()
-        -- Step 3: Pick chapter card
-        local card = findBotCard(decision, charData, chapterCount)
-        if not card then
-            msg("No chapter cards in play. Bot passes.")
+    -- Step 2: Draw Decision card — handles reshuffle transparently if deck is empty
+    drawCard(function(decision, cardIdx)
+        if not decision then
+            msg("No Decision cards available. Bot passes.")
             msg("====== BOT TURN END — your turn ======")
             return
         end
-        msg("PLAY: " .. card.desc)
-        if card.obj then
-            placeCardInBotZone(card.obj, botSide)
-            Wait.time(flipUncoveredCards, 0.8)
-        end
-        announceCardEffect(card, botSide)
-        announcePower(charData, botSide)
-        if charData.repeatSym and decision.repeat_ == charData.repeatSym then
-            msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
-            return
-        end
-        msg("====== BOT TURN END — your turn ======")
-    end, 1.5)
+        msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
+
+        -- Pause so the card flip is visible before the chapter card action
+        Wait.time(function()
+            -- Step 3: Pick chapter card
+            local card = findBotCard(decision, charData, chapterCount)
+            if not card then
+                msg("No chapter cards in play. Bot passes.")
+                msg("====== BOT TURN END — your turn ======")
+                return
+            end
+            msg("PLAY: " .. card.desc)
+            if card.obj then
+                placeCardInBotZone(card.obj, botSide)
+                Wait.time(flipUncoveredCards, 0.8)
+            end
+            announceCardEffect(card, botSide)
+            announcePower(charData, botSide)
+            if charData.repeatSym and decision.repeat_ == charData.repeatSym then
+                msg("REPEAT TURN — execute the above, then type !bot to trigger the next bot turn.")
+                return
+            end
+            msg("====== BOT TURN END — your turn ======")
+        end, 1.5)
+    end)
 
     return true
 end

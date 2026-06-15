@@ -333,7 +333,7 @@ end
 function startBotTurn()
     if not game.solo or game.chapterCount < 1 then return end
     bot.takeTurn(game.botSide, game.botCharacter or "Witch-King", game.chapterCount)
-    Wait.time(botEndTurn, 1.5)
+    Wait.time(botEndTurn, 3.5)  -- 1.5s card reveal pause + 2s chapter card action
 end
 
 -- @param player table The player object who clicked the button
