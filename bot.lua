@@ -38,17 +38,17 @@ local DECISION_CARDS = {
     { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
 
     -- 4-5
-    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
-    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "LR", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "LR", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
 
     -- 6  (repeat)
-    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"}, repeat_ = "alien" },
+    { dir = "LR", priority = {"Preferred", "BlueRedPurple", "Green"}, repeat_ = "alien" },
 
     -- 7
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
     -- 8-9
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
 
     -- 10-11
     { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
@@ -333,15 +333,12 @@ local function cardMatchesPriority(obj, priorityColor, preferred)
             if obj.hasTag(pc) then return true end
         end
         return false
-    elseif priorityColor == "BlueRed" then
-        return obj.hasTag("Blue") or obj.hasTag("Red")
-    elseif priorityColor == "BlueGreen" then
-        return obj.hasTag("Blue") or obj.hasTag("Green")
-    elseif priorityColor == "RedPurple" then
-        return obj.hasTag("Red") or obj.hasTag("Purple")
-    else
-        return obj.hasTag(priorityColor)
     end
+    -- Split CamelCase compound color e.g. "BlueRedGreen" → {"Blue","Red","Green"}
+    for color in priorityColor:gmatch("%u%l*") do
+        if obj.hasTag(color) then return true end
+    end
+    return false
 end
 
 local function findBotCard(decision, charData, chapterCount)
