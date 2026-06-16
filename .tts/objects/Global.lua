@@ -327,12 +327,17 @@ function botEndTurn()
         endGame(winner, condition)
         return
     end
-    if isChapterEmpty() then
-        game.chapterCount = game.chapterCount + 1
-        startLuaCoroutine(Global, "startNewChapterCoroutine")
-    else
-        players.turn(players.getColor(game.currentPlayer))
-    end
+    -- Short wait for card animation to complete before checking if chapter is empty.
+    -- Without this, a setPositionSmooth card is still physically in the zone and
+    -- isChapterEmpty() returns false even though the chapter just ended.
+    Wait.time(function()
+        if isChapterEmpty() then
+            game.chapterCount = game.chapterCount + 1
+            startLuaCoroutine(Global, "startNewChapterCoroutine")
+        else
+            players.turn(players.getColor(game.currentPlayer))
+        end
+    end, 1.2)
 end
 
 function startBotTurn()
