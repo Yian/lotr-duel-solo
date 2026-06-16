@@ -709,8 +709,24 @@ local YELLOW_COIN_VALUES = {
 
 local function getYellowCoinValue(obj)
     if not obj then return 0 end
-    return YELLOW_COIN_VALUES[obj.getGUID()] or 0
+    return YELLOW_COIN_VALUES[obj.getGUID()] or 0 
 end
+
+local BLUE_CARD_RINGS = {
+    ["346e4c"] = 1,
+    ["33eb63"] = 1,
+    ["73d9a8"] = 1,
+    ["1da78b"] = 1,
+    ["609918"] = 2,
+    ["a4bb79"] = 2,
+    ["bc05f7"] = 1,
+    ["552bb0"] = 2,
+    ["1c8985"] = 3,
+    ["0bc4d1"] = 2,
+    ["682519"] = 2,
+    ["99654f"] = 2,
+    ["c34bbf"] = 2,
+}
 
 local function takeRaceToken(race, destPos)
     local raceData = alliances[race]
@@ -827,16 +843,32 @@ local function announceCardEffect(card, botSide)
         end
     end
 
+    local function resolveBlueCard()
+        local guid = obj and obj.getGUID()
+        local rings = (guid and BLUE_CARD_RINGS[guid]) or 1
+        if guid and not BLUE_CARD_RINGS[guid] then
+            msg("BLUE card → quest +1 (add GUID " .. guid .. " to BLUE_CARD_RINGS)")
+        else
+            msg("BLUE card → quest +" .. rings)
+        end
+        local function doStep(n)
+            if n > rings then return end
+            advanceQuestTrack(botSide)
+            Wait.time(function() doStep(n + 1) end, 0.6)
+        end
+        doStep(1)
+    end
+
     if hint == "Red" then
         resolveRedCard()
     elseif hint == "BlueRed" then
         if isBlue then
-            advanceQuestTrack(botSide)
+            resolveBlueCard()
         else
             resolveRedCard()
         end
     elseif hint == "Blue" then
-        advanceQuestTrack(botSide)
+        resolveBlueCard()
     elseif hint == "Green" then
         resolveGreenCard(obj, botSide)
     elseif hint == "Yellow" then
@@ -849,7 +881,7 @@ local function announceCardEffect(card, botSide)
         end
     elseif hint == "Preferred" then
         if isBlue then
-            advanceQuestTrack(botSide)
+            resolveBlueCard()
         elseif isRed then
             resolveRedCard()
         elseif isGreen then
@@ -876,7 +908,7 @@ local function announceCardEffect(card, botSide)
                 msg("YELLOW card → bot collects coins.")
             end
         elseif isBlue then
-            advanceQuestTrack(botSide)
+            resolveBlueCard()
         elseif isRed then
             resolveRedCard()
         elseif isGreen then
