@@ -728,6 +728,8 @@ function onChat(text)
         bot.debugTakeToken(game.botSide)
     elseif text == "!bot fortpos" then
         bot.debugFortressPos()
+    elseif text == "!bot discardpos" then
+        bot.debugDiscardPos()
     elseif text == "!log" then
         LOGGING = not LOGGING
         Wait.time(function()

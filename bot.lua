@@ -79,7 +79,7 @@ local LANDMARK_BASE_COST  = {7, 5, 2}
 -- raceToken: true → advisory to take top 2 tokens of any Race, keep 1
 -- note:      free-text advisory for effects that can't be automated
 local LANDMARK_DATA = {
-    ["5a0dd4"] = { name = "Barad-Dûr",    region = "Mordor",    note = "take all discard cards, secretly choose 1, play it for free" },
+    ["5a0dd4"] = { name = "Barad-Dûr",    region = "Mordor",    baradDur = true },
     ["b6f393"] = { name = "Bree",         region = "Arnor",     units = 2, move = 2 },
     ["998a13"] = { name = "Erebor",       region = "Rhovanion", coins = 5, move = 1 },
     ["159945"] = { name = "Grey Havens",  region = "Lindon",    raceToken = true },
@@ -210,7 +210,10 @@ local RED_CARD_DATA = {
     ["b0e256"] = { regions = {"Gondor", "Mordor"}, units = 2 },
     ["8fa50f"] = { regions = {"Lindon", "Enedwaith"}, units = 2 },
     ["162943"] = { regions = {"Lindon", "Rohan"}, units = 2 },
-    ["7557ac"] = { regions = {"Arnor", "Rhovanion"}, units = 2 }  
+    ["7557ac"] = { regions = {"Arnor", "Rhovanion"}, units = 2 },
+    ["293a46"] = { regions = {"Lindon", "Mordor"}, units = 3 },
+    ["ad3347"] = { regions = {"Gondor", "Arnor"}, units = 3 },
+    ["0da986"] = { regions = {"Rhovanion", "Gondor"}, units = 3 },
 }
 
 local CHAPTER_ZONE_GUID = "6f7947"
@@ -773,7 +776,9 @@ local function placeFortressInRegion(botSide, regionName)
     msg("  (no available fortress to place in " .. rc(regionName) .. ")")
 end
 
-local function resolveLandmarkEffect(tile, botSide)
+local resolveBaradDur  -- forward declaration; defined after announceCardEffect
+
+local function resolveLandmarkEffect(tile, botSide, charData)
     local data = LANDMARK_DATA[tile.getGUID()]
     if not data then
         msg("LANDMARK: " .. tile.getName() .. " — add GUID " .. tile.getGUID() .. " to LANDMARK_DATA")
@@ -791,7 +796,8 @@ local function resolveLandmarkEffect(tile, botSide)
     end
     if data.coins     then players.addCoins(players[botSide], data.coins); msg("  → +" .. data.coins .. " coins") end
     if data.name      then msg("LANDMARK: " .. data.name) end
-    if data.move      then msg("  → advisory: complete " .. data.move .. " movement(s) on the central board") end
+    if data.move      then resolvePurpleMovement(botSide, data.move) end
+    if data.baradDur  then resolveBaradDur(botSide, charData) end
     if data.raceToken then msg("  → advisory: take top 2 tokens of any Race, choose 1 to keep, return other facedown") end
     if data.note      then msg("  → advisory: " .. data.note) end
 end
@@ -1127,7 +1133,8 @@ local function resolveGreenCard(obj, botSide, decision)
         msg("  Reveal top token from each pile → die roll → bot takes " .. chosenRace .. " token.")
     else
         msg("GREEN card → " .. newRace .. " placed (no token yet — need 2 matching or 3 different).")
-        msg("  Alliance: " .. #distinct .. " race(s) in hand — " .. table.concat(distinct, ", "), CARD_COLORS.Green)
+        local eb = hasEffect("Hobbits_Eagle") and 1 or 0
+        msg("  Alliance: " .. (#distinct + eb) .. "/6 race symbols" .. (eb == 1 and " (+Eagle)" or "") .. " — " .. table.concat(distinct, ", "), CARD_COLORS.Green)
         return
     end
 
@@ -1136,14 +1143,15 @@ local function resolveGreenCard(obj, botSide, decision)
     botTokenCount = botTokenCount + 1
     claimAllianceToken(tokenObj and tokenObj.getGUID(), botSide, decision)
 
-    local claimedRaces = {}
-    for race in pairs(botMatchedRaces) do table.insert(claimedRaces, race) end
-    table.sort(claimedRaces)
-    local eagleNote = hasEffect("Hobbits_Eagle") and " (+Eagle)" or ""
-    if botTokenCount >= 6 then
-        msg("ALLIANCE VICTORY: all 6 races claimed" .. eagleNote .. "!", CARD_COLORS.Green)
+    local eagleBonus  = hasEffect("Hobbits_Eagle") and 1 or 0
+    local eagleNote   = eagleBonus == 1 and " (+Eagle)" or ""
+    local totalSyms   = #distinct + eagleBonus
+    local needed      = 6 - totalSyms
+    table.sort(distinct)
+    if totalSyms >= 6 then
+        msg("ALLIANCE VICTORY: 6 race symbols" .. eagleNote .. "!", CARD_COLORS.Green)
     else
-        msg("Alliance: " .. botTokenCount .. "/6 tokens" .. eagleNote .. " — need " .. (6 - botTokenCount) .. " more | claimed: " .. table.concat(claimedRaces, ", "), CARD_COLORS.Green)
+        msg("Alliance: " .. totalSyms .. "/6 race symbols" .. eagleNote .. " — need " .. needed .. " more | races: " .. table.concat(distinct, ", "), CARD_COLORS.Green)
     end
 end
 
@@ -1158,6 +1166,26 @@ function bot.debugFortressPos()
                 end
             end
         end
+    end
+end
+
+function bot.debugDiscardPos()
+    local lines = {}
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Deck" or obj.type == "Card" then
+            local p = obj.getPosition()
+            local qty = obj.type == "Deck" and ("x" .. tostring(#obj.getObjects())) or ""
+            table.insert(lines, string.format("[%s%s] %s: x=%.2f z=%.2f", obj.type, qty, obj.getName(), p.x, p.z))
+        end
+    end
+    table.sort(lines)
+    local chunkSize = 8
+    for i = 1, #lines, chunkSize do
+        local chunk = {}
+        for j = i, math.min(i + chunkSize - 1, #lines) do
+            table.insert(chunk, lines[j])
+        end
+        printToAll(table.concat(chunk, "\n"))
     end
 end
 
@@ -1288,6 +1316,102 @@ local function announceCardEffect(card, botSide, decision)
         else msg("Play: " .. card.desc .. " — resolve its effect.") end
     end
     currentMsgColor = nil
+end
+
+local function findChapterDiscard()
+    -- First: named deck (set up at game start)
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.getName() == "Discard Pile" and (obj.type == "Deck" or obj.type == "Card") then
+            return obj
+        end
+    end
+    -- Fallback: any Deck near the discard zone (skips the unnamed placeholder Card)
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Deck" then
+            local p = obj.getPosition()
+            if math.abs(p.x - 12.40) + math.abs(p.z - 18.40) < 3 then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+resolveBaradDur = function(botSide, charData)
+    drawCard(function(decision, _)
+        if not decision then
+            msg("Barad-Dûr: no decision card available"); return
+        end
+
+        local pile = findChapterDiscard()
+        if not pile then
+            msg("Barad-Dûr: chapter discard pile not found"); return
+        end
+
+        local candidates = {}
+        if pile.type == "Card" then
+            table.insert(candidates, {tags = pile.getTags(), name = pile.getName(), guid = pile.getGUID()})
+        else
+            for _, data in ipairs(pile.getObjects()) do
+                table.insert(candidates, {tags = data.tags or {}, name = data.name, guid = data.guid})
+            end
+        end
+
+        -- Filter to cards that have at least one colour tag (skip placeholder/marker cards)
+        local COLOURS = {"Red","Blue","Green","Yellow","Purple"}
+        local function hasColour(tags)
+            for _, t in ipairs(tags) do
+                for _, c in ipairs(COLOURS) do if t == c then return true end end
+            end
+            return false
+        end
+        local filtered = {}
+        for _, c in ipairs(candidates) do
+            if hasColour(c.tags) then table.insert(filtered, c) end
+        end
+        candidates = filtered
+
+        if #candidates == 0 then
+            msg("Barad-Dûr: chapter discard pile is empty — nothing to play"); return
+        end
+
+        local function tagsMatch(tags, priorityColor, preferred)
+            if priorityColor == "Preferred" then
+                for _, pc in ipairs(preferred) do
+                    for color in pc:gmatch("%u%l*") do
+                        for _, t in ipairs(tags) do if t == color then return true end end
+                    end
+                end
+                return false
+            end
+            for color in priorityColor:gmatch("%u%l*") do
+                for _, t in ipairs(tags) do if t == color then return true end end
+            end
+            return false
+        end
+
+        local chosen = nil
+        for _, priorityColor in ipairs(decision.priority) do
+            for _, card in ipairs(candidates) do
+                if tagsMatch(card.tags, priorityColor, charData.preferred) then chosen = card end
+            end
+            if chosen then break end
+        end
+        if not chosen then chosen = candidates[1] end
+
+        local p = pile.getPosition()
+        local chosenObj = pile.type == "Card" and pile
+            or pile.takeObject({guid = chosen.guid, position = {p.x, p.y + 1, p.z}, flip = true})
+
+        msg("Barad-Dûr: playing " .. (chosen.name ~= "" and chosen.name or "?") .. " from chapter discard", CARD_COLORS.General)
+        local noRepeat = {dir = decision.dir, priority = decision.priority, repeat_ = nil}
+        Wait.frames(function()
+            placeCardInBotZone(chosenObj, botSide)
+            Wait.frames(function()
+                announceCardEffect({obj = chosenObj, desc = "from discard (Barad-Dûr)"}, botSide, noRepeat)
+            end, 5)
+        end, 3)
+    end)
 end
 
 local function applyPowerEffect(effect, card, botSide)
@@ -1475,7 +1599,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
         end
         placeLandmarkTile(chosen.obj, botSide)
         players.removeCoins(botPlayer, cost)
-        resolveLandmarkEffect(chosen.obj, botSide)
+        resolveLandmarkEffect(chosen.obj, botSide, charData)
         if hasEffect("Dwarves_NoRepeatLandmark") and not skipRepeat then
             msg("EXTRA TURN (Dwarves token: landmark purchased).", CARD_COLORS.General)
             Wait.time(function()

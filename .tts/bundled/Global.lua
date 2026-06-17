@@ -371,12 +371,17 @@ function botEndTurn()
         endGame(winner, condition)
         return
     end
-    if isChapterEmpty() then
-        game.chapterCount = game.chapterCount + 1
-        startLuaCoroutine(Global, "startNewChapterCoroutine")
-    else
-        players.turn(players.getColor(game.currentPlayer))
-    end
+    -- Short wait for card animation to complete before checking if chapter is empty.
+    -- Without this, a setPositionSmooth card is still physically in the zone and
+    -- isChapterEmpty() returns false even though the chapter just ended.
+    Wait.time(function()
+        if isChapterEmpty() then
+            game.chapterCount = game.chapterCount + 1
+            startLuaCoroutine(Global, "startNewChapterCoroutine")
+        else
+            players.turn(players.getColor(game.currentPlayer))
+        end
+    end, 1.2)
 end
 
 function startBotTurn()
@@ -765,6 +770,10 @@ function onChat(text)
         end
     elseif text == "!bot token" then
         bot.debugTakeToken(game.botSide)
+    elseif text == "!bot fortpos" then
+        bot.debugFortressPos()
+    elseif text == "!bot discardpos" then
+        bot.debugDiscardPos()
     elseif text == "!log" then
         LOGGING = not LOGGING
         Wait.time(function()
@@ -1002,21 +1011,33 @@ local alliances = require("alliances")
 local botTokenCount          = 0    -- race tokens the bot has physically placed
 local botMatchedRaces        = {}   -- races where "2 matching" bonus already triggered
 local botThreeDifferentDone  = false  -- "3 different" bonus is once per game
+local questExtraTurn         = false  -- set when score 9 is reached; cleared in takeTurn
+local botHeldEffects         = {}   -- {[effectKey]=true} for all held alliance token effects
+local tokenExtraTurn         = false  -- set by Ents_NoRepeat on claim; grants extra turn
+local currentCharacter       = nil   -- name of active character; set at start of takeTurn
+local movedUnitGuids         = {}   -- GUIDs of units moved this turn; prevents double-move from smooth physics lag
+local unitsPendingInRegion   = {}   -- region → count of units sent there this turn (for correct X offset)
+local lastRedTarget          = nil  -- region chosen by the red card this turn; character power "+1 unit" reuses it
 
 -- ================================================================
 -- DATA
 -- ================================================================
 
+-- powerColor:  card color that triggers the main power (nil = every card)
+-- powerEffect: "extraUnit" | "purpleMove2" | "coins3" | "quest1"
+-- chainEffect: extra effect when the decision card has a repeat symbol (same effect keys)
+-- preferred:   list of preferred card colors for card selection (can be multiple)
+-- repeatSyms:  decision card symbols that trigger a repeat turn
 local SOLO_CHARACTERS = {
-    ["Witch-King"]   = { power = "unit",      repeatSyms = {"alien"},        preferred = {"Red"} },
-    ["Galadriel"]    = { power = "unit",      repeatSyms = {"ring"},        preferred = {"Red"} },
-    ["Tom Bombadil"] = { power = "coins3",    repeatSyms = {"alien"},              preferred = {} },
-    ["Saruman"]      = { power = "move2",     repeatSyms = {"ring"},        preferred = {"Green"} },
-    ["Elrond"]       = { power = "move2",     repeatSyms = {"ring"},        preferred = {"Green"} },
-    ["Smaug"]        = { power = "coins",     repeatSyms = {},              preferred = {"Yellow"} },
-    ["Sauron"]       = { power = "unit",      repeatSyms = {"ring", "alien"},        preferred = {"Blue"} },
-    ["Gandalf"]      = { power = "unit",      repeatSyms = {"ring", "alien"}, preferred = {"Blue"} },
-    ["Eowyn's Stew"] = { power = "unitcoins", repeatSyms = {"ring", "alien"},      preferred = {"Blue"} },
+    ["Witch-King"]   = { powerColor = "Red",    powerEffect = "extraUnit",   repeatSyms = {"alien"},         preferred = {"RedPurple"} },
+    ["Galadriel"]    = { powerColor = "Red",    powerEffect = "extraUnit",   repeatSyms = {"ring"},          preferred = {"RedPurple"} },
+    ["Tom Bombadil"] = { powerColor = nil,      powerEffect = nil,  chainEffect = "coins3", repeatSyms = {"alien"},         preferred = {} },
+    ["Saruman"]      = { powerColor = "Green",  powerEffect = "purpleMove2", repeatSyms = {"ring"},          preferred = {"Green"} },
+    ["Elrond"]       = { powerColor = "Green",  powerEffect = "purpleMove2", repeatSyms = {"ring"},          preferred = {"Green"} },
+    ["Smaug"]        = { powerColor = "Yellow", powerEffect = "quest1",      repeatSyms = {},                preferred = {"Yellow"} },
+    ["Sauron"]       = { powerColor = "Blue",   powerEffect = "extraUnit",   repeatSyms = {"ring", "alien"}, preferred = {"Blue"} },
+    ["Gandalf"]      = { powerColor = "Blue",   powerEffect = "extraUnit",   repeatSyms = {"ring", "alien"}, preferred = {"Blue"} },
+    ["Eowyn's Stew"] = { powerColor = "Red",    powerEffect = "extraUnit",   chainEffect = "coins3", repeatSyms = {"ring", "alien"}, preferred = {"Blue"} },
 }
 
 -- 12 Decision cards from PDF page 11.
@@ -1031,17 +1052,17 @@ local DECISION_CARDS = {
     { dir = "LR", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
 
     -- 4-5
-    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
-    { dir = "LR", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "LR", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "LR", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
 
     -- 6  (repeat)
-    { dir = "LR", priority = {"Preferred", "BlueRed", "Green"}, repeat_ = "alien" },
+    { dir = "LR", priority = {"Preferred", "BlueRedPurple", "Green"}, repeat_ = "alien" },
 
     -- 7
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
     -- 8-9
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
-    { dir = "RL", priority = {"BlueRed", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
+    { dir = "RL", priority = {"BlueRedPurple", "Green", "Preferred"}, repeat_ = nil },
 
     -- 10-11
     { dir = "RL", priority = {"BlueGreen", "RedPurple", "Preferred"}, repeat_ = nil },
@@ -1054,11 +1075,148 @@ local DECISION_CARDS = {
 local LANDMARK_SLOT_GUIDS = {"cccc28", "16ed95", "25ca85"}
 local LANDMARK_BASE_COST  = {7, 5, 2}
 
+-- Maps landmark tile GUID → effect data (all fields optional)
+-- region:    fortress placed here; units/quest apply to same region
+-- coins:     coins gained from reserve
+-- move:      number of advisory board movements
+-- raceToken: true → advisory to take top 2 tokens of any Race, keep 1
+-- note:      free-text advisory for effects that can't be automated
+local LANDMARK_DATA = {
+    ["5a0dd4"] = { name = "Barad-Dûr",    region = "Mordor",    baradDur = true },
+    ["b6f393"] = { name = "Bree",         region = "Arnor",     units = 2, move = 2 },
+    ["998a13"] = { name = "Erebor",       region = "Rhovanion", coins = 5, move = 1 },
+    ["159945"] = { name = "Grey Havens",  region = "Lindon",    raceToken = true },
+    ["f9dae8"] = { name = "Helm's Deep",  region = "Rohan",     units = 3 },
+    ["f07c41"] = { name = "Isengard",     region = "Enedwaith", quest = 1, note = "discard 1 Grey card from opponent's play area" },
+    ["c48847"] = { name = "Minas Tirith", region = "Gondor",    units = 1, quest = 2 },
+    ["87f456"] = { name = "Grond",        note = "remove opponent's fortress from region with most of their units" },
+    ["b645f6"] = { name = "The Shire",    note = "reveal next Decision card; play matching card top-left → bottom-right" },
+}
+
 local REGION_ZONE_GUIDS = {"e80bf4", "449256", "80d93f", "9e8841", "c78a97", "99fa90", "33798b"}
 local REGION_NAMES = {
     ["e80bf4"] = "Arnor",      ["449256"] = "Gondor",    ["80d93f"] = "Rohan",
     ["9e8841"] = "Lindon",     ["c78a97"] = "Rhovanion", ["99fa90"] = "Enedwaith",
     ["33798b"] = "Mordor",
+}
+local REGION_BY_NAME = {}
+for guid, name in pairs(REGION_NAMES) do REGION_BY_NAME[name] = guid end
+
+local REGION_HEX = {
+    Arnor     = "9B9B9B",
+    Gondor    = "4A90D9",
+    Rohan     = "5DBB63",
+    Lindon    = "00B4CC",
+    Rhovanion = "A8D44D",
+    Enedwaith = "8B3A62",
+    Mordor    = "CC3333",
+}
+local function rc(name)
+    local hex = REGION_HEX[name]
+    return hex and ("[" .. hex .. "]" .. name .. "[-]") or name
+end
+
+local REGION_FORTRESS_POS = {
+    Arnor     = {x = -2.73, y = 2.57, z = 11.36},
+    Gondor    = {x = -0.80, y = 2.50, z =  3.62},
+    Rohan     = {x =  1.20, y = 2.50, z =  6.60},
+    Lindon    = {x = -7.40, y = 2.57, z = 10.41},
+    Rhovanion = {x =  3.51, y = 2.57, z = 10.33},
+    Enedwaith = {x = -3.51, y = 2.57, z =  7.01},
+    Mordor    = {x =  4.92, y = 2.50, z =  3.98},
+}
+
+local REGION_ADJ = {
+    Rhovanion = {"Mordor", "Rohan", "Arnor"},
+    Mordor    = {"Rhovanion", "Gondor", "Rohan"},
+    Rohan     = {"Rhovanion", "Mordor", "Gondor", "Enedwaith", "Arnor"},
+    Gondor    = {"Mordor", "Rohan", "Enedwaith"},
+    Arnor     = {"Rhovanion", "Rohan", "Enedwaith", "Lindon"},
+    Enedwaith = {"Rohan", "Gondor", "Arnor", "Lindon"},
+    Lindon    = {"Arnor", "Enedwaith"},
+}
+
+-- Maps purple chapter card GUID → {coins=N, unitRemove=N, move=N}
+local PURPLE_CARD_DATA = {
+    ["e20359"] = { coins = 1, unitRemove = 2, move = 0 },
+    ["09d68f"] = { coins = 0, unitRemove = 0, move = 3 },
+}
+
+-- Maps alliance token GUID → effect key
+local ALLIANCE_TOKEN_DATA = {
+    -- Elves
+    ["1cb208"] = "Elves_NoRepeatYellow",    -- Take an extra turn when bot plays a yellow card. No extra turn when playing Yellow card IF current decision card already has a repeat turn symbol equal to its character card
+    ["00ad0e"] = "Elves_RedCard",           -- When bot plays a Red card: follow red card instructions.
+    ["e5f4d5"] = "Elves_IgnoreSkills",      -- bot always ignore Skills
+
+    -- Dwarves
+    ["072751"] = "Dwarves_NoCost",           -- Landmark: When bot claims landmark, removes additional cost based on number of fortress pawns, but not the base cost of 7, 5, 2 depending on current chapter.
+    ["bba2cf"] = "Dwarves_NoRepeatLandmark", -- When bot plays Landmark, take an extra turn. No extra turn IF current decision card already has a repeat turn symbol equal to the landmark's name
+    ["e7fc3b"] = "Dwarves_PurpleMovement",   -- When bot plays a green card, complete 2 movements. follow Purple cards for movement
+
+    -- Hobbits
+    ["3713be"] = "Hobbits_Eagle",            -- Eagle counts as a Race symbol for 1 of the 6 Race symbols for races victory.
+    ["aecd5d"] = "Hobbits_RedUnits",         -- When bot plays a Blue card, place 1 unit in any region.
+    ["7335ef"] = "Hobbits_Coins",            -- +3 coins when this token is claimed
+
+    -- Humans
+    ["e3370d"] = "Humans_QuestYellow",       -- When bot plays a Yellow card: quest track +1
+    ["e786d8"] = "Humans_ExtraUnit",         -- When bot plays Red card: place 1 additional unit
+    ["a4b3b5"] = "Humans_NoSell",            -- The bot never discards card for coins
+
+    -- Ents
+    ["1bb39e"] = "Ents_NoRepeat",            -- Take another turn after finishing this one. No extra turn if the current decision card already has a repeat turn symbol equal to the token's name
+    ["6e2f4c"] = "Ents_FortDestroy",         -- Remove player Fortress (fewest units region), roll to break tieshwow
+    ["8b5942"] = "Ents_TripleManeuver",      -- Roll die 3 times for Purple card effects
+
+    -- Wizards
+    ["1e9429"] = "Wizards_Quest2",           -- Quest track +2 when token claimed
+    ["1423e6"] = "Wizards_DoubleUnits",      -- Follow Red cards for BOTH unit placements
+    ["f1db3c"] = "Wizards_PlayDiscard",      -- Reveal Decision card, play from Chapter discard (advisory)
+}
+
+local RACE_TOKEN_GUIDS = {
+    Elves   = {"1cb208", "00ad0e", "e5f4d5"},
+    Dwarves = {"072751", "bba2cf", "e7fc3b"},
+    Hobbits = {"3713be", "aecd5d", "7335ef"},
+    Humans  = {"e3370d", "e786d8", "a4b3b5"},
+    Ents    = {"1bb39e", "6e2f4c", "8b5942"},
+    Wizards = {"1e9429", "1423e6", "f1db3c"},
+}
+
+-- GUIDs of all chapter cards (any colour) that have a chaining symbol
+local CHAIN_CARD_GUIDS = {
+    ["73d9a8"] = true,
+    ["a38bbc"] = true,
+    ["39e1b9"] = true,
+    ["346e4c"] = true,
+    ["a4d2d7"] = true,
+    ["7c9613"] = true,
+    ["29dabc"] = true,
+    ["1da78b"] = true,
+    ["4b57fd"] = true,
+    ["f8ea86"] = true,
+    ["b03533"] = true,
+    ["7eb709"] = true,
+    ["4b57fd"] = true,
+    ["4b57fd"] = true,
+    ["4b57fd"] = true,
+    ["4b57fd"] = true
+}
+
+-- Maps red chapter card GUID → {regions = {name1, name2}, units = N}
+local RED_CARD_DATA = {
+    ["f8ea86"] = { regions = {"Gondor", "Rohan"}, units = 1 },
+    ["a38bbc"] = { regions = {"Enedwaith", "Rhovanion"}, units = 1 },
+    ["39e1b9"] = { regions = {"Lindon", "Arnor"}, units = 1 },
+    ["10dced"] = { regions = {"Enedwaith", "Rohan"}, units = 2 },  
+    ["b0e256"] = { regions = {"Gondor", "Mordor"}, units = 2 },
+    ["8fa50f"] = { regions = {"Lindon", "Enedwaith"}, units = 2 },
+    ["162943"] = { regions = {"Lindon", "Rohan"}, units = 2 },
+    ["7557ac"] = { regions = {"Arnor", "Rhovanion"}, units = 2 },
+    ["293a46"] = { regions = {"Lindon", "Mordor"}, units = 3 },
+    ["ad3347"] = { regions = {"Gondor", "Arnor"}, units = 3 },
+    ["0da986"] = { regions = {"Rhovanion", "Gondor"}, units = 3 },
 }
 
 local CHAPTER_ZONE_GUID = "6f7947"
@@ -1078,9 +1236,23 @@ local revealPos       = nil -- world position where the drawn card is shown
 -- INTERNAL HELPERS
 -- ================================================================
 
-local function msg(text)
-    broadcastToAll("[BOT] " .. text, {r = 0.7, g = 0.5, b = 1.0})
+local CARD_COLORS = {
+    Red       = {r = 1.0,  g = 0.3,  b = 0.2 },
+    Yellow    = {r = 1.0,  g = 0.85, b = 0.1 },
+    Green     = {r = 0.25, g = 0.85, b = 0.25},
+    Blue      = {r = 0.3,  g = 0.6,  b = 1.0 },
+    Purple    = {r = 0.7,  g = 0.3,  b = 1.0 },
+    Placement = {r = 0.9,  g = 0.6,  b = 0.1 },  -- amber: physical pieces moved
+    Play      = {r = 0.7,  g = 0.7,  b = 0.7 },  -- grey: PLAY line
+    General   = {r = 1.0,  g = 1.0,  b = 1.0 },  -- white: structural/advisory
+}
+local currentMsgColor = nil
+
+local function msg(text, color)
+    broadcastToAll("[BOT] " .. text, color or currentMsgColor or {r = 0.7, g = 0.5, b = 1.0})
 end
+
+local function hasEffect(key) return botHeldEffects[key] == true end
 
 -- ================================================================
 -- PHYSICAL DECK MANAGEMENT
@@ -1253,23 +1425,27 @@ local function cardMatchesPriority(obj, priorityColor, preferred)
             if obj.hasTag(pc) then return true end
         end
         return false
-    elseif priorityColor == "BlueRed" then
-        return obj.hasTag("Blue") or obj.hasTag("Red")
-    elseif priorityColor == "BlueGreen" then
-        return obj.hasTag("Blue") or obj.hasTag("Green")
-    elseif priorityColor == "RedPurple" then
-        return obj.hasTag("Red") or obj.hasTag("Purple")
-    else
-        return obj.hasTag(priorityColor)
     end
+    -- Split CamelCase compound color e.g. "BlueRedGreen" → {"Blue","Red","Green"}
+    for color in priorityColor:gmatch("%u%l*") do
+        if obj.hasTag(color) then return true end
+    end
+    return false
 end
 
 local function findBotCard(decision, charData, chapterCount)
     local cards = getChapterCards()
     if #cards == 0 then return nil end
-    local names = {}
-    for _, c in ipairs(cards) do names[#names+1] = (c.name ~= "" and c.name or "?") .. "(z=" .. string.format("%.1f", c.z) .. ")" end
-    msg("Ch" .. tostring(chapterCount) .. " available: " .. table.concat(names, ", "))
+
+    -- Elves_IgnoreSkills: filter out any Skill-tagged cards
+    if hasEffect("Elves_IgnoreSkills") then
+        local filtered = {}
+        for _, c in ipairs(cards) do
+            if not (c.obj and c.obj.hasTag("Skill")) then table.insert(filtered, c) end
+        end
+        cards = filtered
+        if #cards == 0 then return nil end
+    end
 
     local ordered = {}
     if decision.dir == "LR" then
@@ -1352,7 +1528,7 @@ local function placeCardInBotZone(obj, botSide)
     target[3] = target[3] + CARD_TABLEAU_START - slotIndex * CARD_TABLEAU_OFFSET
 
     obj.setPositionSmooth(target, false, false)
-    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone (slot " .. slotIndex .. ").")
+    msg("Placed " .. (obj.getName() ~= "" and obj.getName() or "card") .. " in " .. zoneKey .. " zone (slot " .. slotIndex .. ").", CARD_COLORS.Placement)
 end
 
 -- ================================================================
@@ -1366,10 +1542,11 @@ local function getRegionData(botSide)
         if zone then
             local botU, playerU, botFort, playerFort = 0, 0, false, false
             for _, obj in ipairs(zone.getObjects()) do
+                local botName = players[botSide].name
                 if obj.hasTag("Unit") then
-                    if obj.hasTag(botSide) then botU = botU + 1 else playerU = playerU + 1 end
+                    if obj.hasTag(botName) then botU = botU + 1 else playerU = playerU + 1 end
                 elseif obj.hasTag("Fortress") then
-                    if obj.hasTag(botSide) then botFort = true else playerFort = true end
+                    if obj.hasTag(botName) then botFort = true else playerFort = true end
                 end
             end
             table.insert(result, {
@@ -1382,8 +1559,18 @@ local function getRegionData(botSide)
     return result
 end
 
-local function advisePlacement(botSide, numUnits)
-    local regions  = getRegionData(botSide)
+local function advisePlacement(botSide, numUnits, allowedRegions)
+    local regions = getRegionData(botSide)
+    if allowedRegions then
+        local filtered = {}
+        for _, r in ipairs(regions) do
+            for _, a in ipairs(allowedRegions) do
+                if r.name == a then table.insert(filtered, r); break end
+            end
+        end
+        regions = filtered
+    end
+
     local botCount = 0
     for _, r in ipairs(regions) do
         if r.botU > 0 or r.botFort then botCount = botCount + 1 end
@@ -1393,35 +1580,77 @@ local function advisePlacement(botSide, numUnits)
     if botCount == 6 then
         for _, r in ipairs(regions) do
             if r.botU == 0 and not r.botFort then
-                msg("  ↳ " .. r.name .. " → CONQUER VICTORY! (" .. numUnits .. " unit(s))")
-                return
+                msg("  ↳ " .. rc(r.name) .. " → CONQUER VICTORY! (" .. numUnits .. " unit(s))")
+                return r.name
             end
         end
     end
     -- Priority 2: no bot presence at all
     for _, r in ipairs(regions) do
         if r.botU == 0 and not r.botFort then
-            msg("  ↳ " .. r.name .. " (no bot presence, " .. numUnits .. " unit(s))")
-            return
+            msg("  ↳ " .. rc(r.name) .. " (no bot presence, " .. numUnits .. " unit(s))")
+            return r.name
         end
     end
     -- Priority 3: contest player, no player fortress
     for _, r in ipairs(regions) do
         if r.playerU > 0 and r.playerU <= numUnits and not r.playerFort then
-            msg("  ↳ " .. r.name .. " (contest — player has no fortress, " .. numUnits .. " unit(s))")
-            return
+            msg("  ↳ " .. rc(r.name) .. " (contest — player has no fortress, " .. numUnits .. " unit(s))")
+            return r.name
         end
     end
     -- Priority 4: contest player, with player fortress
     for _, r in ipairs(regions) do
         if r.playerU > 0 and r.playerU <= numUnits then
-            msg("  ↳ " .. r.name .. " (contest — player has fortress, " .. numUnits .. " unit(s))")
-            return
+            msg("  ↳ " .. rc(r.name) .. " (contest — player has fortress, " .. numUnits .. " unit(s))")
+            return r.name
         end
     end
     -- Priority 5: roll die
+    if #regions == 0 then return nil end
     local roll = math.random(#regions)
-    msg("  ↳ No clear target — roll die → " .. regions[roll].name .. " (" .. numUnits .. " unit(s))")
+    msg("  ↳ No clear target — roll die → " .. rc(regions[roll].name) .. " (" .. numUnits .. " unit(s))")
+    return regions[roll].name
+end
+
+local function placeUnitsInRegion(botSide, regionName, count)
+    local zoneGuid = REGION_BY_NAME[regionName]
+    local zone     = zoneGuid and getObjectFromGUID(zoneGuid)
+    if not zone then msg("  (zone not found for " .. rc(regionName) .. ")") return end
+    local zonePos = zone.getPosition()
+
+    local pending = unitsPendingInRegion[regionName] or 0
+    local placed = 0
+    for _, obj in ipairs(getAllObjects()) do
+        if placed >= count then break end
+        if obj.type ~= "Bag" and obj.hasTag("Unit") and obj.hasTag(players[botSide].name) then
+            local guid = obj.getGUID()
+            if not movedUnitGuids[guid] then
+                local inRegion = false
+                for _, g in ipairs(REGION_ZONE_GUIDS) do
+                    local z = getObjectFromGUID(g)
+                    if z then
+                        for _, zo in ipairs(z.getObjects()) do
+                            if zo == obj then inRegion = true; break end
+                        end
+                    end
+                    if inRegion then break end
+                end
+                if not inRegion then
+                    local slot = pending + placed
+                    obj.setPositionSmooth({zonePos.x + slot * 0.5, zonePos.y + 0.5, zonePos.z}, false, false)
+                    movedUnitGuids[guid] = true
+                    placed = placed + 1
+                end
+            end
+        end
+    end
+    unitsPendingInRegion[regionName] = pending + placed
+    if placed == 0 then
+        msg("  (no available units to place)")
+    else
+        msg("  → placed " .. placed .. " unit(s) in " .. rc(regionName), CARD_COLORS.Placement)
+    end
 end
 
 -- ================================================================
@@ -1471,14 +1700,114 @@ local function placeLandmarkTile(tile, botSide)
     tile.setPositionSmooth({slotX, zonePos.y + 0.3, zonePos.z}, false, false)
 end
 
--- ================================================================
--- CARD EFFECT ANNOUNCEMENTS
--- ================================================================
+local function destroyPlayerFortress(botSide)
+    local regions = getRegionData(botSide)
+    local candidates = {}
+    for _, r in ipairs(regions) do
+        if r.playerFort then table.insert(candidates, r) end
+    end
+    if #candidates == 0 then
+        msg("  (opponent has no fortresses to remove)")
+        return
+    end
+    table.sort(candidates, function(a, b) return a.playerU < b.playerU end)
+    local target = candidates[1]
+    if #candidates > 1 and candidates[2].playerU == target.playerU then
+        msg("  → tie on fewest units — roll die. Candidates: " .. rc(target.name) .. " / " .. rc(candidates[2].name))
+    end
+    local zoneGuid = REGION_BY_NAME[target.name]
+    local zone = zoneGuid and getObjectFromGUID(zoneGuid)
+    if zone then
+        local oppName = players[botSide].name == "Sauron" and "Fellowship" or "Sauron"
+        for _, obj in ipairs(zone.getObjects()) do
+            if obj.hasTag("Fortress") and obj.hasTag(oppName) then
+                msg("  → removing " .. oppName .. "'s fortress from " .. rc(target.name))
+                obj.destruct()
+                return
+            end
+        end
+    end
+    msg("  (fortress object not found in " .. rc(target.name) .. ")")
+end
 
 local function advanceQuestTrack(botSide)
     players.addScore(botSide)
-    msg("Quest track advanced.")
+    local score = players[botSide].score
+    if score == 3 then
+        players.addCoins(players[botSide], 1)
+        msg("QUEST BONUS (score 3): +1 coin")
+    elseif score == 6 then
+        msg("QUEST BONUS (score 6): place 1 unit")
+        local target = advisePlacement(botSide, 1, nil)
+        if target then placeUnitsInRegion(botSide, target, 1) end
+    elseif score == 9 then
+        questExtraTurn = true  -- caller checks and acts on this
+        msg("QUEST BONUS (score 9): extra turn flagged")
+    elseif score == 12 then
+        msg("QUEST BONUS (score 12): remove opponent's fortress")
+        destroyPlayerFortress(botSide)
+    end
 end
+
+local function placeFortressInRegion(botSide, regionName)
+    local zoneGuid = REGION_BY_NAME[regionName]
+    local zone = zoneGuid and getObjectFromGUID(zoneGuid)
+    if not zone then msg("  (zone not found for " .. rc(regionName) .. ")") return end
+    local zonePos = zone.getPosition()
+    local botName = players[botSide].name
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.hasTag("Fortress") and obj.hasTag(botName) then
+            local inRegion = false
+            for _, g in ipairs(REGION_ZONE_GUIDS) do
+                local z = getObjectFromGUID(g)
+                if z then
+                    for _, zo in ipairs(z.getObjects()) do
+                        if zo == obj then inRegion = true; break end
+                    end
+                end
+                if inRegion then break end
+            end
+            if not inRegion then
+                local fp = REGION_FORTRESS_POS[regionName] or {x = zonePos.x, y = zonePos.y + 0.5, z = zonePos.z}
+                obj.setPositionSmooth(fp, false, false)
+                players.addRegion(players[botSide], regionName)
+                msg("  → fortress placed in " .. rc(regionName))
+                return
+            end
+        end
+    end
+    msg("  (no available fortress to place in " .. rc(regionName) .. ")")
+end
+
+local resolveBaradDur  -- forward declaration; defined after announceCardEffect
+
+local function resolveLandmarkEffect(tile, botSide, charData)
+    local data = LANDMARK_DATA[tile.getGUID()]
+    if not data then
+        msg("LANDMARK: " .. tile.getName() .. " — add GUID " .. tile.getGUID() .. " to LANDMARK_DATA")
+        return
+    end
+
+    if data.region    then placeFortressInRegion(botSide, data.region) end
+    if data.units     then placeUnitsInRegion(botSide, data.region, data.units) end
+    if data.quest then
+        advanceQuestTrack(botSide)
+        for i = 2, data.quest do
+            local delay = (i - 1) * 0.6
+            Wait.time(function() advanceQuestTrack(botSide) end, delay)
+        end
+    end
+    if data.coins     then players.addCoins(players[botSide], data.coins); msg("  → +" .. data.coins .. " coins") end
+    if data.name      then msg("LANDMARK: " .. data.name) end
+    if data.move      then resolvePurpleMovement(botSide, data.move) end
+    if data.baradDur  then resolveBaradDur(botSide, charData) end
+    if data.raceToken then msg("  → advisory: take top 2 tokens of any Race, choose 1 to keep, return other facedown") end
+    if data.note      then msg("  → advisory: " .. data.note) end
+end
+
+-- ================================================================
+-- CARD EFFECT ANNOUNCEMENTS
+-- ================================================================
 
 local YELLOW_COIN_VALUES = {
     ["397f1a"] = 2,
@@ -1493,8 +1822,24 @@ local YELLOW_COIN_VALUES = {
 
 local function getYellowCoinValue(obj)
     if not obj then return 0 end
-    return YELLOW_COIN_VALUES[obj.getGUID()] or 0
+    return YELLOW_COIN_VALUES[obj.getGUID()] or 0 
 end
+
+local BLUE_CARD_RINGS = {
+    ["346e4c"] = 1,
+    ["33eb63"] = 1,
+    ["73d9a8"] = 1,
+    ["1da78b"] = 1,
+    ["609918"] = 2,
+    ["a4bb79"] = 2,
+    ["bc05f7"] = 1,
+    ["552bb0"] = 2,
+    ["1c8985"] = 3,
+    ["0bc4d1"] = 2,
+    ["682519"] = 2,
+    ["99654f"] = 2,
+    ["c34bbf"] = 2,
+}
 
 local function takeRaceToken(race, destPos)
     local raceData = alliances[race]
@@ -1513,9 +1858,11 @@ local function takeRaceToken(race, destPos)
     if best then
         best.setPositionSmooth(destPos, false, false)
         best.setRotationSmooth({0, 180, 180}, false, false)
+        return best
     else
         msg("  (no " .. race .. " token found on table)")
     end
+    return nil
 end
 
 local function getBotRaceCounts(botSide)
@@ -1531,7 +1878,229 @@ local function getBotRaceCounts(botSide)
     return counts
 end
 
-local function resolveGreenCard(obj, botSide)
+local function claimAllianceToken(tokenGuid, botSide, decision)
+    if not tokenGuid then
+        msg("  (no token object returned)")
+        return
+    end
+    local effect = ALLIANCE_TOKEN_DATA[tokenGuid]
+    if not effect then
+        msg("  (GUID " .. tokenGuid .. " not in ALLIANCE_TOKEN_DATA — add it)", CARD_COLORS.Green)
+        return
+    end
+    if botHeldEffects[effect] then
+        msg("  (" .. effect .. " already held)", CARD_COLORS.Green)
+        return
+    end
+
+    botHeldEffects[effect] = true
+    msg("ALLIANCE: token → " .. effect, CARD_COLORS.Green)
+
+    local decisionHasRepeat = decision and decision.repeat_ ~= nil
+
+    if effect == "Hobbits_Coins" then
+        if currentCharacter == "Tom Bombadil" then
+            msg("  → +3 coins skipped (Tom Bombadil: coins come from chaining symbol only)", CARD_COLORS.Green)
+        else
+            players.addCoins(players[botSide], 3)
+            msg("  → +3 coins", CARD_COLORS.Green)
+        end
+    elseif effect == "Wizards_Quest2" then
+        advanceQuestTrack(botSide)
+        Wait.time(function() advanceQuestTrack(botSide) end, 0.6)
+        msg("  → quest +2", CARD_COLORS.Green)
+    elseif effect == "Ents_FortDestroy" then
+        destroyPlayerFortress(botSide)
+    elseif effect == "Ents_NoRepeat" then
+        if not decisionHasRepeat then
+            tokenExtraTurn = true
+            msg("  → extra turn granted (Ents token)", CARD_COLORS.Green)
+        else
+            msg("  → extra turn skipped: decision card already repeats (Ents token)", CARD_COLORS.Green)
+        end
+    elseif effect == "Wizards_PlayDiscard" then
+        msg("  → advisory: reveal next Decision card; play matching card from Chapter discard pile", CARD_COLORS.Green)
+    elseif effect == "Dwarves_NoRepeatLandmark" then
+        msg("  → ongoing: landmark purchase will grant an extra turn (Dwarves token)", CARD_COLORS.Green)
+    elseif effect == "Dwarves_PurpleMovement" then
+        msg("  → ongoing: green card will also trigger 2 purple movements (Dwarves token)", CARD_COLORS.Green)
+    elseif effect == "Hobbits_Eagle" then
+        msg("  → ongoing: Eagle counts as a Race symbol (1 of 6 needed for Race victory)", CARD_COLORS.Green)
+    elseif effect == "Humans_NoSell" then
+        msg("  → ongoing: bot never discards a card for coins", CARD_COLORS.Green)
+    elseif effect == "Elves_IgnoreSkills" then
+        msg("  → ongoing: bot will ignore Skill cards", CARD_COLORS.Green)
+    elseif effect == "Elves_NoRepeatYellow" then
+        msg("  → ongoing: bot gains extra turn when playing Yellow cards", CARD_COLORS.Green)
+    elseif effect == "Elves_RedCard" then
+        msg("  → ongoing: bot follows red card instructions for any region", CARD_COLORS.Green)
+    elseif effect == "Humans_ExtraUnit" then
+        msg("  → ongoing: bot places 1 extra unit on Red cards", CARD_COLORS.Green)
+    elseif effect == "Humans_QuestYellow" then
+        msg("  → ongoing: Yellow cards also advance quest track +1", CARD_COLORS.Green)
+    elseif effect == "Dwarves_NoCost" then
+        msg("  → ongoing: landmark cost reduced (no fortress multiplier)", CARD_COLORS.Green)
+    elseif effect == "Ents_TripleManeuver" then
+        msg("  → ongoing: Purple card movement rolled 3 times", CARD_COLORS.Green)
+    elseif effect == "Wizards_DoubleUnits" then
+        msg("  → ongoing: bot follows Red card for both unit placements", CARD_COLORS.Green)
+    elseif effect == "Hobbits_RedUnits" then
+        msg("  → ongoing: Blue card also places 1 unit in any region", CARD_COLORS.Green)
+    end
+end
+
+local function removePlayerCoins(botSide, n)
+    local oppSide = (players[botSide].name == "Sauron") and "Fellowship" or "Sauron"
+    local oppPlayer = players[oppSide]
+    if oppPlayer then
+        players.removeCoins(oppPlayer, n)
+        msg("  → removed " .. n .. " coin(s) from player", CARD_COLORS.Purple)
+    end
+end
+
+local function removePlayerUnit(botSide)
+    local regions = getRegionData(botSide)
+    local oppName = (players[botSide].name == "Sauron") and "Fellowship" or "Sauron"
+
+    local function adjToBotUnit(regionName)
+        for _, adj in ipairs(REGION_ADJ[regionName] or {}) do
+            for _, r in ipairs(regions) do
+                if r.name == adj and r.botU > 0 then return true end
+            end
+        end
+        return false
+    end
+
+    local target = nil
+    for _, r in ipairs(regions) do
+        if r.playerU == 1 and not r.playerFort then target = r; break end
+    end
+    if not target then
+        for _, r in ipairs(regions) do
+            if r.playerU > 0 and not r.playerFort and adjToBotUnit(r.name) then target = r; break end
+        end
+    end
+    if not target then
+        for _, r in ipairs(regions) do
+            if r.playerU == 1 and r.playerFort then target = r; break end
+        end
+    end
+    if not target then
+        for _, r in ipairs(regions) do
+            if r.playerU > 0 and adjToBotUnit(r.name) then target = r; break end
+        end
+    end
+    if not target then
+        local candidates = {}
+        for _, r in ipairs(regions) do
+            if r.playerU > 0 then table.insert(candidates, r) end
+        end
+        if #candidates > 0 then
+            target = candidates[math.random(#candidates)]
+            msg("  → no priority match — roll die → " .. rc(target.name))
+        end
+    end
+
+    if not target then msg("  (no player units to remove)"); return end
+
+    local zoneGuid = REGION_BY_NAME[target.name]
+    local zone = zoneGuid and getObjectFromGUID(zoneGuid)
+    if zone then
+        for _, obj in ipairs(zone.getObjects()) do
+            if obj.hasTag("Unit") and obj.hasTag(oppName) then
+                msg("  → removed player unit from " .. rc(target.name), CARD_COLORS.Placement)
+                obj.destruct()
+                return
+            end
+        end
+    end
+    msg("  (unit object not found in " .. rc(target.name) .. ")")
+end
+
+local function resolvePurpleMovement(botSide, count)
+    local botName = players[botSide].name
+    for i = 1, count do
+        local regions = getRegionData(botSide)
+        local botCount = 0
+        for _, r in ipairs(regions) do
+            if r.botU > 0 or r.botFort then botCount = botCount + 1 end
+        end
+
+        local dest = nil
+        if botCount == 6 then
+            for _, r in ipairs(regions) do
+                if r.botU == 0 and not r.botFort then dest = r; break end
+            end
+        end
+        if not dest then
+            for _, r in ipairs(regions) do
+                if r.botU == 0 and not r.botFort then dest = r; break end
+            end
+        end
+        if not dest then
+            for _, r in ipairs(regions) do
+                if r.playerU > 0 and r.playerU <= count and not r.playerFort then dest = r; break end
+            end
+        end
+        if not dest then
+            for _, r in ipairs(regions) do
+                if r.playerU > 0 and r.playerU <= count then dest = r; break end
+            end
+        end
+        if not dest then
+            local roll = math.random(#regions)
+            dest = regions[roll]
+            msg("  → movement " .. i .. ": roll die → " .. rc(dest.name))
+        end
+
+        if dest then
+            local source = nil
+            for _, r in ipairs(regions) do
+                if r.botU > 1 or (r.botU > 0 and r.botFort) then source = r; break end
+            end
+            if source then
+                msg("  → movement " .. i .. ": " .. rc(source.name) .. " → " .. rc(dest.name), CARD_COLORS.Placement)
+                local srcZone  = getObjectFromGUID(REGION_BY_NAME[source.name])
+                local destZone = getObjectFromGUID(REGION_BY_NAME[dest.name])
+                if srcZone and destZone then
+                    local destPos = destZone.getPosition()
+                    local slot = unitsPendingInRegion[dest.name] or 0
+                    for _, obj in ipairs(srcZone.getObjects()) do
+                        if obj.hasTag("Unit") and obj.hasTag(botName) and not movedUnitGuids[obj.getGUID()] then
+                            movedUnitGuids[obj.getGUID()] = true
+                            obj.setPositionSmooth({destPos.x + slot * 0.5, destPos.y + 0.5, destPos.z}, false, false)
+                            unitsPendingInRegion[dest.name] = slot + 1
+                            break
+                        end
+                    end
+                end
+            else
+                msg("  → movement " .. i .. ": target " .. rc(dest.name) .. " — no movable unit")
+            end
+        end
+    end
+end
+
+local function resolvePurpleCard(card, botSide)
+    local guid = card.obj and card.obj.getGUID()
+    local data = guid and PURPLE_CARD_DATA[guid]
+    if not data then
+        if guid then msg("PURPLE card — add GUID " .. guid .. " to PURPLE_CARD_DATA to automate") end
+        msg("PURPLE card: remove player coins → remove player units → move bot units (manual)")
+        return
+    end
+    if data.coins and data.coins > 0 then removePlayerCoins(botSide, data.coins) end
+    if data.unitRemove and data.unitRemove > 0 then
+        for _ = 1, data.unitRemove do removePlayerUnit(botSide) end
+    end
+    if data.move and data.move > 0 then
+        local moveCount = hasEffect("Ents_TripleManeuver") and data.move * 3 or data.move
+        if hasEffect("Ents_TripleManeuver") then msg("  → ×3 movement (Ents token)") end
+        resolvePurpleMovement(botSide, moveCount)
+    end
+end
+
+local function resolveGreenCard(obj, botSide, decision)
     local newRace = alliances.getAlliance(obj.getGMNotes())
     if not newRace then
         msg("GREEN card → no race data found (check GMNotes).")
@@ -1567,12 +2136,60 @@ local function resolveGreenCard(obj, botSide)
         msg("  Reveal top token from each pile → die roll → bot takes " .. chosenRace .. " token.")
     else
         msg("GREEN card → " .. newRace .. " placed (no token yet — need 2 matching or 3 different).")
+        local eb = hasEffect("Hobbits_Eagle") and 1 or 0
+        msg("  Alliance: " .. (#distinct + eb) .. "/6 race symbols" .. (eb == 1 and " (+Eagle)" or "") .. " — " .. table.concat(distinct, ", "), CARD_COLORS.Green)
         return
     end
 
-    takeRaceToken(chosenRace, dest)
+    local tokenObj = takeRaceToken(chosenRace, dest)
     players.addAlliance(players[botSide], chosenRace)
     botTokenCount = botTokenCount + 1
+    claimAllianceToken(tokenObj and tokenObj.getGUID(), botSide, decision)
+
+    local eagleBonus  = hasEffect("Hobbits_Eagle") and 1 or 0
+    local eagleNote   = eagleBonus == 1 and " (+Eagle)" or ""
+    local totalSyms   = #distinct + eagleBonus
+    local needed      = 6 - totalSyms
+    table.sort(distinct)
+    if totalSyms >= 6 then
+        msg("ALLIANCE VICTORY: 6 race symbols" .. eagleNote .. "!", CARD_COLORS.Green)
+    else
+        msg("Alliance: " .. totalSyms .. "/6 race symbols" .. eagleNote .. " — need " .. needed .. " more | races: " .. table.concat(distinct, ", "), CARD_COLORS.Green)
+    end
+end
+
+function bot.debugFortressPos()
+    for guid, regionName in pairs(REGION_NAMES) do
+        local zone = getObjectFromGUID(guid)
+        if zone then
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.hasTag("Fortress") then
+                    local p = obj.getPosition()
+                    printToAll(string.format("%s: x=%.2f y=%.2f z=%.2f", regionName, p.x, p.y, p.z))
+                end
+            end
+        end
+    end
+end
+
+function bot.debugDiscardPos()
+    local lines = {}
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Deck" or obj.type == "Card" then
+            local p = obj.getPosition()
+            local qty = obj.type == "Deck" and ("x" .. tostring(#obj.getObjects())) or ""
+            table.insert(lines, string.format("[%s%s] %s: x=%.2f z=%.2f", obj.type, qty, obj.getName(), p.x, p.z))
+        end
+    end
+    table.sort(lines)
+    local chunkSize = 8
+    for i = 1, #lines, chunkSize do
+        local chunk = {}
+        for j = i, math.min(i + chunkSize - 1, #lines) do
+            table.insert(chunk, lines[j])
+        end
+        printToAll(table.concat(chunk, "\n"))
+    end
 end
 
 function bot.debugTakeToken(botSide)
@@ -1585,92 +2202,254 @@ function bot.debugTakeToken(botSide)
     msg("DEBUG: placed Elves token (slot " .. (botTokenCount - 1) .. ")")
 end
 
-local function announceCardEffect(card, botSide)
+local function announceCardEffect(card, botSide, decision)
     local hint = card.colorHint
     local obj  = card.obj
     local isBlue   = obj and obj.hasTag("Blue")
     local isRed    = obj and obj.hasTag("Red")
     local isGreen  = obj and obj.hasTag("Green")
     local isYellow = obj and obj.hasTag("Yellow")
+    local isPurple = obj and obj.hasTag("Purple")
 
-    if hint == "Red" then
-        msg("RED card → place all available units:")
-        advisePlacement(botSide, 2)
-    elseif hint == "BlueRed" then
-        if isBlue then
-            advanceQuestTrack(botSide)
-        else
-            msg("RED card → place all available units:")
-            advisePlacement(botSide, 2)
+    if isRed    then currentMsgColor = CARD_COLORS.Red
+    elseif isYellow then currentMsgColor = CARD_COLORS.Yellow
+    elseif isGreen  then currentMsgColor = CARD_COLORS.Green
+    elseif isBlue   then currentMsgColor = CARD_COLORS.Blue
+    elseif isPurple then currentMsgColor = CARD_COLORS.Purple
+    end
+
+    local function resolveRedCard()
+        local redData = obj and RED_CARD_DATA[obj.getGUID()]
+        local allowed = redData and redData.regions or nil
+        local units   = redData and redData.units   or 2
+        if hasEffect("Elves_RedCard") then allowed = nil end
+        local passes = hasEffect("Wizards_DoubleUnits") and 2 or 1
+        for _ = 1, passes do
+            local target = advisePlacement(botSide, units, allowed)
+            if target then
+                lastRedTarget = target
+                placeUnitsInRegion(botSide, target, units)
+            end
         end
-    elseif hint == "Blue" then
-        advanceQuestTrack(botSide)
-    elseif hint == "Green" then
-        resolveGreenCard(obj, botSide)
-    elseif hint == "Yellow" then
+        if not redData and obj then
+            msg("  (add GUID " .. obj.getGUID() .. " to RED_CARD_DATA to automate)")
+        end
+        if hasEffect("Humans_ExtraUnit") then
+            msg("  → +1 unit (Humans token)")
+            local target = advisePlacement(botSide, 1, allowed)
+            if target then placeUnitsInRegion(botSide, target, 1) end
+        end
+    end
+
+    local function resolveBlueCard()
+        local guid = obj and obj.getGUID()
+        local rings = (guid and BLUE_CARD_RINGS[guid]) or 1
+        if guid and not BLUE_CARD_RINGS[guid] then
+            msg("BLUE card → quest +1 (add GUID " .. guid .. " to BLUE_CARD_RINGS)")
+        else
+            msg("BLUE card → quest +" .. rings)
+        end
+        local function doStep(n)
+            if n > rings then return end
+            advanceQuestTrack(botSide)
+            Wait.time(function() doStep(n + 1) end, 0.6)
+        end
+        doStep(1)
+        if hasEffect("Hobbits_RedUnits") then
+            msg("  → unit placement in any region (Hobbits token: blue card)")
+            local target = advisePlacement(botSide, 1, nil)
+            if target then placeUnitsInRegion(botSide, target, 1) end
+        end
+    end
+
+    local function doGreenCard()
+        resolveGreenCard(obj, botSide, decision)
+        if hasEffect("Dwarves_PurpleMovement") then
+            msg("  → 2 movements (Dwarves token: green card)", CARD_COLORS.Placement)
+            resolvePurpleMovement(botSide, 2)
+        end
+    end
+
+    local function doYellowCard(label)
         local coinVal = getYellowCoinValue(obj)
         if coinVal > 0 then
             players.addCoins(players[botSide], coinVal)
-            msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
+            msg((label or "YELLOW") .. " card → bot takes " .. coinVal .. " coin(s) from supply.")
         else
-            msg("YELLOW card → bot collects coins.")
+            msg((label or "YELLOW") .. " card → bot collects coins.")
         end
+        if hasEffect("Humans_QuestYellow") then
+            advanceQuestTrack(botSide)
+            msg("  → quest +1 (Humans token)")
+        end
+    end
+
+    if hint == "Purple" or (isPurple and hint and hint:find("Purple")) then
+        resolvePurpleCard(card, botSide)
+    elseif hint == "Red" then
+        resolveRedCard()
+    elseif hint == "BlueRed" or hint == "BlueRedPurple" then
+        if isBlue then resolveBlueCard()
+        elseif isPurple then resolvePurpleCard(card, botSide)
+        else resolveRedCard() end
+    elseif hint == "RedPurple" then
+        if isPurple then resolvePurpleCard(card, botSide)
+        else resolveRedCard() end
+    elseif hint == "Blue" then
+        resolveBlueCard()
+    elseif hint == "Green" or hint == "BlueGreen" then
+        if isGreen then doGreenCard()
+        else resolveBlueCard() end
+    elseif hint == "Yellow" then
+        doYellowCard("YELLOW")
     elseif hint == "Preferred" then
-        if isBlue then
-            advanceQuestTrack(botSide)
-        elseif isRed then
-            msg("RED (preferred) card → place all available units:")
-            advisePlacement(botSide, 2)
-        elseif isGreen then
-            resolveGreenCard(obj, botSide)
-        elseif isYellow then
-            local coinVal = getYellowCoinValue(obj)
-            if coinVal > 0 then
-                players.addCoins(players[botSide], coinVal)
-                msg("YELLOW (preferred) card → bot takes " .. coinVal .. " coin(s) from supply.")
-            else
-                msg("YELLOW (preferred) card → bot collects coins (set GMNotes on card to automate).")
-            end
-        else
-            msg("PREFERRED card — resolve per its actual color.")
-        end
+        if isBlue then resolveBlueCard()
+        elseif isRed then resolveRedCard()
+        elseif isPurple then resolvePurpleCard(card, botSide)
+        elseif isGreen then doGreenCard()
+        elseif isYellow then doYellowCard("YELLOW (preferred)")
+        else msg("PREFERRED card — resolve per its actual color.") end
     else
-        -- Fallback: card was picked with no color priority match — derive effect from its actual tags.
-        if isYellow then
-            local coinVal = getYellowCoinValue(obj)
-            if coinVal > 0 then
-                players.addCoins(players[botSide], coinVal)
-                msg("YELLOW card → bot takes " .. coinVal .. " coin(s) from supply.")
-            else
-                msg("YELLOW card → bot collects coins.")
-            end
-        elseif isBlue then
-            advanceQuestTrack(botSide)
-        elseif isRed then
-            msg("RED card → place all available units:")
-            advisePlacement(botSide, 2)
-        elseif isGreen then
-            resolveGreenCard(obj, botSide)
-        else
-            msg("Play: " .. card.desc .. " — resolve its effect.")
+        -- Fallback: derive from actual card tags
+        if isPurple then resolvePurpleCard(card, botSide)
+        elseif isYellow then doYellowCard("YELLOW")
+        elseif isBlue then resolveBlueCard()
+        elseif isRed then resolveRedCard()
+        elseif isGreen then doGreenCard()
+        else msg("Play: " .. card.desc .. " — resolve its effect.") end
+    end
+    currentMsgColor = nil
+end
+
+local function findChapterDiscard()
+    -- First: named deck (set up at game start)
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.getName() == "Discard Pile" and (obj.type == "Deck" or obj.type == "Card") then
+            return obj
         end
+    end
+    -- Fallback: any Deck near the discard zone (skips the unnamed placeholder Card)
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Deck" then
+            local p = obj.getPosition()
+            if math.abs(p.x - 12.40) + math.abs(p.z - 18.40) < 3 then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+resolveBaradDur = function(botSide, charData)
+    drawCard(function(decision, _)
+        if not decision then
+            msg("Barad-Dûr: no decision card available"); return
+        end
+
+        local pile = findChapterDiscard()
+        if not pile then
+            msg("Barad-Dûr: chapter discard pile not found"); return
+        end
+
+        local candidates = {}
+        if pile.type == "Card" then
+            table.insert(candidates, {tags = pile.getTags(), name = pile.getName(), guid = pile.getGUID()})
+        else
+            for _, data in ipairs(pile.getObjects()) do
+                table.insert(candidates, {tags = data.tags or {}, name = data.name, guid = data.guid})
+            end
+        end
+
+        -- Filter to cards that have at least one colour tag (skip placeholder/marker cards)
+        local COLOURS = {"Red","Blue","Green","Yellow","Purple"}
+        local function hasColour(tags)
+            for _, t in ipairs(tags) do
+                for _, c in ipairs(COLOURS) do if t == c then return true end end
+            end
+            return false
+        end
+        local filtered = {}
+        for _, c in ipairs(candidates) do
+            if hasColour(c.tags) then table.insert(filtered, c) end
+        end
+        candidates = filtered
+
+        if #candidates == 0 then
+            msg("Barad-Dûr: chapter discard pile is empty — nothing to play"); return
+        end
+
+        local function tagsMatch(tags, priorityColor, preferred)
+            if priorityColor == "Preferred" then
+                for _, pc in ipairs(preferred) do
+                    for color in pc:gmatch("%u%l*") do
+                        for _, t in ipairs(tags) do if t == color then return true end end
+                    end
+                end
+                return false
+            end
+            for color in priorityColor:gmatch("%u%l*") do
+                for _, t in ipairs(tags) do if t == color then return true end end
+            end
+            return false
+        end
+
+        local chosen = nil
+        for _, priorityColor in ipairs(decision.priority) do
+            for _, card in ipairs(candidates) do
+                if tagsMatch(card.tags, priorityColor, charData.preferred) then chosen = card end
+            end
+            if chosen then break end
+        end
+        if not chosen then chosen = candidates[1] end
+
+        local p = pile.getPosition()
+        local chosenObj = pile.type == "Card" and pile
+            or pile.takeObject({guid = chosen.guid, position = {p.x, p.y + 1, p.z}, flip = true})
+
+        msg("Barad-Dûr: playing " .. (chosen.name ~= "" and chosen.name or "?") .. " from chapter discard", CARD_COLORS.General)
+        local noRepeat = {dir = decision.dir, priority = decision.priority, repeat_ = nil}
+        Wait.frames(function()
+            placeCardInBotZone(chosenObj, botSide)
+            Wait.frames(function()
+                announceCardEffect({obj = chosenObj, desc = "from discard (Barad-Dûr)"}, botSide, noRepeat)
+            end, 5)
+        end, 3)
+    end)
+end
+
+local function applyPowerEffect(effect, card, botSide)
+    if not effect then return end
+    local cardObj = card and card.obj
+    if effect == "extraUnit" then
+        msg("Character power: +1 unit")
+        local target = lastRedTarget or advisePlacement(botSide, 1, nil)
+        if target then placeUnitsInRegion(botSide, target, 1) end
+    elseif effect == "purpleMove2" then
+        msg("Character power: 2 purple movements")
+        resolvePurpleMovement(botSide, 2)
+    elseif effect == "coins3" then
+        players.addCoins(players[botSide], 3)
+        msg("Character power: +3 coins")
+    elseif effect == "quest1" then
+        msg("Character power: quest +1")
+        advanceQuestTrack(botSide)
     end
 end
 
-local function announcePower(charData, botSide)
-    local p = charData.power
-    if p == "unit" then
-        msg("Character power: place 1 unit:")
-        advisePlacement(botSide, 1)
-    elseif p == "move2" then
-        msg("Character power: 2 Purple-card movements (follow Purple priorities).")
-    elseif p == "coins3" then
-        msg("Character power: gain 3 coins from supply.")
-    elseif p == "coins" then
-        msg("Character power: gain coins equal to card value.")
-    elseif p == "unitcoins" then
-        msg("Character power: place 1 unit + gain 3 coins.")
-        advisePlacement(botSide, 1)
+local function applyCharacterPower(charData, card, decision, botSide)
+    local cardObj  = card and card.obj
+    local hasChain = cardObj and CHAIN_CARD_GUIDS[cardObj.getGUID()] == true
+
+    if charData.powerEffect then
+        local colorMatch = not charData.powerColor
+            or (cardObj and cardObj.hasTag(charData.powerColor))
+        if colorMatch then
+            applyPowerEffect(charData.powerEffect, card, botSide)
+        end
+    end
+
+    if charData.chainEffect and hasChain then
+        applyPowerEffect(charData.chainEffect, card, botSide)
     end
 end
 
@@ -1695,6 +2474,8 @@ function bot.spawnDeck(botSide)
     botTokenCount         = 0
     botMatchedRaces       = {}
     botThreeDifferentDone = false
+    botHeldEffects        = {}
+    tokenExtraTurn        = false
     local botData      = players[botSide]
     local landmarkZone = getObjectFromGUID(botData.playZones["Landmark"])
     if not landmarkZone then
@@ -1762,9 +2543,13 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
         msg("Unknown character '" .. tostring(character) .. "'. Type !solo <name> to set one.")
         return true
     end
+    currentCharacter       = character
+    movedUnitGuids         = {}
+    unitsPendingInRegion   = {}
+    lastRedTarget          = nil
 
     local sideName = botSide == "Red" and "Sauron" or "Fellowship"
-    msg("====== BOT TURN (" .. character .. " / " .. sideName .. ") ======")
+    msg("====== BOT TURN (" .. character .. " / " .. sideName .. ") ======", CARD_COLORS.General)
 
     -- Flip any cards the player uncovered on their turn before evaluating options.
     flipUncoveredCards()
@@ -1772,20 +2557,42 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
     -- Step 1: Landmark purchase check
     local botPlayer  = players[botSide]
     local botCoins   = players.getCoinCount(botPlayer)
-    local botRegions = players.getRegionsCount(botPlayer)
     local baseCost   = LANDMARK_BASE_COST[chapterCount] or 2
-    local cost       = baseCost + botRegions
     local available  = getAvailableLandmarks()
 
+    -- Count fortress pawns physically on the board (not units)
+    local botFortCount = 0
+    for _, r in ipairs(getRegionData(botSide)) do
+        if r.botFort then botFortCount = botFortCount + 1 end
+    end
+
+    local cost = hasEffect("Dwarves_NoCost") and baseCost or (baseCost + botFortCount)
+
+    local costBreakdown = hasEffect("Dwarves_NoCost")
+        and (baseCost .. " base, +" .. botFortCount .. " fortress cost waived by Dwarves token")
+        or  (baseCost .. " base + " .. botFortCount .. " fortresses")
     msg("Coins: " .. botCoins
         .. " | Landmark cost: " .. cost
-        .. " (" .. baseCost .. " base + " .. botRegions .. " fortresses)"
-        .. " | Available tiles: " .. #available)
+        .. " (" .. costBreakdown .. ")"
+        .. " | Available tiles: " .. #available, CARD_COLORS.General)
 
     if botCoins >= cost and #available > 0 then
         local chosen
-        if botRegions == 6 then
-            chosen = available[1]
+        -- Check if any available landmark places a fortress in a region we don't yet control
+        local occupiedForts = {}
+        for _, r in ipairs(getRegionData(botSide)) do
+            if r.botFort then occupiedForts[r.name] = true end
+        end
+        local victoryLandmark = nil
+        for _, lm in ipairs(available) do
+            local data = LANDMARK_DATA[lm.obj.getGUID()]
+            if data and data.region and not occupiedForts[data.region] and botFortCount == 6 then
+                victoryLandmark = lm
+                break
+            end
+        end
+        if victoryLandmark then
+            chosen = victoryLandmark
             msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins.")
         else
             local roll = math.random(6)
@@ -1795,7 +2602,15 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
         end
         placeLandmarkTile(chosen.obj, botSide)
         players.removeCoins(botPlayer, cost)
-        msg("====== BOT TURN END — your turn ======")
+        resolveLandmarkEffect(chosen.obj, botSide, charData)
+        if hasEffect("Dwarves_NoRepeatLandmark") and not skipRepeat then
+            msg("EXTRA TURN (Dwarves token: landmark purchased).", CARD_COLORS.General)
+            Wait.time(function()
+                bot.takeTurn(botSide, character, chapterCount, true)
+            end, 2)
+            return true
+        end
+        msg("====== BOT TURN END — your turn ======", CARD_COLORS.General)
         Wait.time(botEndTurn, 1.0)
         return true
     end
@@ -1804,11 +2619,11 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
     drawCard(function(decision, cardIdx)
         if not decision then
             msg("No Decision cards available. Bot passes.")
-            msg("====== BOT TURN END — your turn ======")
+            msg("====== BOT TURN END — your turn ======", CARD_COLORS.General)
             botEndTurn()
             return
         end
-        msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "))
+
 
         -- Pause so the card flip is visible before the chapter card action
         Wait.time(function()
@@ -1816,31 +2631,54 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             local card = findBotCard(decision, charData, chapterCount)
             if not card then
                 msg("No chapter cards in play. Bot passes.")
-                msg("====== BOT TURN END — your turn ======")
+                msg("====== BOT TURN END — your turn ======", CARD_COLORS.General)
                 botEndTurn()
                 return
             end
-            msg("PLAY: " .. card.desc)
+            msg("PLAY: " .. card.desc, CARD_COLORS.Play)
             if card.obj then
                 placeCardInBotZone(card.obj, botSide)
                 Wait.time(flipUncoveredCards, 0.8)
             end
-            announceCardEffect(card, botSide)
-            announcePower(charData, botSide)
+            announceCardEffect(card, botSide, decision)
+            applyCharacterPower(charData, card, decision, botSide)
             local repeatMatch = false
             if not skipRepeat and charData.repeatSyms then
                 for _, sym in ipairs(charData.repeatSyms) do
                     if decision.repeat_ == sym then repeatMatch = true; break end
                 end
             end
+            -- Elves_NoRepeatYellow: grant extra turn when yellow card played (unless already repeating)
+            if hasEffect("Elves_NoRepeatYellow") and card.obj and card.obj.hasTag("Yellow") and not repeatMatch then
+                tokenExtraTurn = true
+                msg("Extra turn (Elves token: yellow card played)")
+            end
             if repeatMatch then
-                msg("REPEAT TURN — bot takes another turn automatically.")
+                questExtraTurn = false
+                tokenExtraTurn = false
+                msg("REPEAT TURN — bot takes another turn automatically.", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
                 return
             end
-            msg("====== BOT TURN END — your turn ======")
+            if questExtraTurn then
+                questExtraTurn = false
+                msg("QUEST BONUS TURN — bot takes an extra turn (score 9).", CARD_COLORS.General)
+                Wait.time(function()
+                    bot.takeTurn(botSide, character, chapterCount, true)
+                end, 2)
+                return
+            end
+            if tokenExtraTurn then
+                tokenExtraTurn = false
+                msg("EXTRA TURN (alliance token bonus).", CARD_COLORS.General)
+                Wait.time(function()
+                    bot.takeTurn(botSide, character, chapterCount, true)
+                end, 2)
+                return
+            end
+            msg("====== BOT TURN END — your turn ======", CARD_COLORS.General)
             botEndTurn()
         end, 1.5)
     end)
@@ -1857,9 +2695,10 @@ function bot.getState()
         end
     end
     return {
-        discardGuids = discardGuids,
-        deckPos      = deckPos,
-        revealPos    = revealPos,
+        discardGuids   = discardGuids,
+        deckPos        = deckPos,
+        revealPos      = revealPos,
+        botHeldEffects = botHeldEffects,
     }
 end
 
@@ -1867,8 +2706,9 @@ end
 function bot.restoreState(saved)
     if not saved then return end
     soloDiscardObjs = {}
-    deckPos         = saved.deckPos   or deckPos
-    revealPos       = saved.revealPos or revealPos
+    deckPos         = saved.deckPos        or deckPos
+    revealPos       = saved.revealPos      or revealPos
+    botHeldEffects  = saved.botHeldEffects or {}
     if saved.discardGuids then
         for _, guid in ipairs(saved.discardGuids) do
             local obj = getObjectFromGUID(guid)
