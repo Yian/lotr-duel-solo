@@ -1079,6 +1079,7 @@ local function resolveGreenCard(obj, botSide, decision)
         msg("  Reveal top token from each pile → die roll → bot takes " .. chosenRace .. " token.")
     else
         msg("GREEN card → " .. newRace .. " placed (no token yet — need 2 matching or 3 different).")
+        msg("  Alliance: " .. #distinct .. " race(s) in hand — " .. table.concat(distinct, ", "), CARD_COLORS.Green)
         return
     end
 
@@ -1086,6 +1087,16 @@ local function resolveGreenCard(obj, botSide, decision)
     players.addAlliance(players[botSide], chosenRace)
     botTokenCount = botTokenCount + 1
     claimAllianceToken(tokenObj and tokenObj.getGUID(), botSide, decision)
+
+    local claimedRaces = {}
+    for race in pairs(botMatchedRaces) do table.insert(claimedRaces, race) end
+    table.sort(claimedRaces)
+    local eagleNote = hasEffect("Hobbits_Eagle") and " (+Eagle)" or ""
+    if botTokenCount >= 6 then
+        msg("ALLIANCE VICTORY: all 6 races claimed" .. eagleNote .. "!", CARD_COLORS.Green)
+    else
+        msg("Alliance: " .. botTokenCount .. "/6 tokens" .. eagleNote .. " — need " .. (6 - botTokenCount) .. " more | claimed: " .. table.concat(claimedRaces, ", "), CARD_COLORS.Green)
+    end
 end
 
 function bot.debugTakeToken(botSide)
@@ -1357,14 +1368,20 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
     -- Step 1: Landmark purchase check
     local botPlayer  = players[botSide]
     local botCoins   = players.getCoinCount(botPlayer)
-    local botRegions = players.getRegionsCount(botPlayer)
     local baseCost   = LANDMARK_BASE_COST[chapterCount] or 2
-    local cost       = hasEffect("Dwarves_NoCost") and baseCost or (baseCost + botRegions)
     local available  = getAvailableLandmarks()
 
+    -- Count fortress pawns physically on the board (not units)
+    local botFortCount = 0
+    for _, r in ipairs(getRegionData(botSide)) do
+        if r.botFort then botFortCount = botFortCount + 1 end
+    end
+
+    local cost = hasEffect("Dwarves_NoCost") and baseCost or (baseCost + botFortCount)
+
     local costBreakdown = hasEffect("Dwarves_NoCost")
-        and (baseCost .. " base, +" .. botRegions .. " fortress cost waived by Dwarves token")
-        or  (baseCost .. " base + " .. botRegions .. " fortresses")
+        and (baseCost .. " base, +" .. botFortCount .. " fortress cost waived by Dwarves token")
+        or  (baseCost .. " base + " .. botFortCount .. " fortresses")
     msg("Coins: " .. botCoins
         .. " | Landmark cost: " .. cost
         .. " (" .. costBreakdown .. ")"
@@ -1372,8 +1389,21 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
 
     if botCoins >= cost and #available > 0 then
         local chosen
-        if botRegions == 6 then
-            chosen = available[1]
+        -- Check if any available landmark places a fortress in a region we don't yet control
+        local occupiedForts = {}
+        for _, r in ipairs(getRegionData(botSide)) do
+            if r.botFort then occupiedForts[r.name] = true end
+        end
+        local victoryLandmark = nil
+        for _, lm in ipairs(available) do
+            local data = LANDMARK_DATA[lm.obj.getGUID()]
+            if data and data.region and not occupiedForts[data.region] and botFortCount == 6 then
+                victoryLandmark = lm
+                break
+            end
+        end
+        if victoryLandmark then
+            chosen = victoryLandmark
             msg("LANDMARK: " .. chosen.name .. " → CONQUER VICTORY! Cost: " .. cost .. " coins.")
         else
             local roll = math.random(6)
