@@ -139,7 +139,7 @@ local ALLIANCE_TOKEN_DATA = {
 
     -- Ents
     ["1bb39e"] = "Ents_NoRepeat",            -- Take another turn after finishing this one. No extra turn if the current decision card already has a repeat turn symbol equal to the token's name
-    ["6e2f4c"] = "Ents_FortDestroy",         -- Remove player Fortress (fewest units region), roll to break ties
+    ["6e2f4c"] = "Ents_FortDestroy",         -- Remove player Fortress (fewest units region), roll to break tieshwow
     ["8b5942"] = "Ents_TripleManeuver",      -- Roll die 3 times for Purple card effects
 
     -- Wizards
@@ -841,53 +841,53 @@ local function claimAllianceToken(tokenGuid, botSide, decision)
 
     local decisionHasRepeat = decision and decision.repeat_ ~= nil
 
-    if pick.effect == "Hobbits_Coins" then
+    if effect == "Hobbits_Coins" then
         if currentCharacter == "Tom Bombadil" then
             msg("  → +3 coins skipped (Tom Bombadil: coins come from chaining symbol only)", CARD_COLORS.Green)
         else
             players.addCoins(players[botSide], 3)
             msg("  → +3 coins", CARD_COLORS.Green)
         end
-    elseif pick.effect == "Wizards_Quest2" then
+    elseif effect == "Wizards_Quest2" then
         advanceQuestTrack(botSide)
         Wait.time(function() advanceQuestTrack(botSide) end, 0.6)
         msg("  → quest +2", CARD_COLORS.Green)
-    elseif pick.effect == "Ents_FortDestroy" then
+    elseif effect == "Ents_FortDestroy" then
         destroyPlayerFortress(botSide)
-    elseif pick.effect == "Ents_NoRepeat" then
+    elseif effect == "Ents_NoRepeat" then
         if not decisionHasRepeat then
             tokenExtraTurn = true
             msg("  → extra turn granted (Ents token)", CARD_COLORS.Green)
         else
             msg("  → extra turn skipped: decision card already repeats (Ents token)", CARD_COLORS.Green)
         end
-    elseif pick.effect == "Wizards_PlayDiscard" then
+    elseif effect == "Wizards_PlayDiscard" then
         msg("  → advisory: reveal next Decision card; play matching card from Chapter discard pile", CARD_COLORS.Green)
-    elseif pick.effect == "Dwarves_NoRepeatLandmark" then
+    elseif effect == "Dwarves_NoRepeatLandmark" then
         msg("  → ongoing: landmark purchase will grant an extra turn (Dwarves token)", CARD_COLORS.Green)
-    elseif pick.effect == "Dwarves_PurpleMovement" then
+    elseif effect == "Dwarves_PurpleMovement" then
         msg("  → ongoing: green card will also trigger 2 purple movements (Dwarves token)", CARD_COLORS.Green)
-    elseif pick.effect == "Hobbits_Eagle" then
+    elseif effect == "Hobbits_Eagle" then
         msg("  → ongoing: Eagle counts as a Race symbol (1 of 6 needed for Race victory)", CARD_COLORS.Green)
-    elseif pick.effect == "Humans_NoSell" then
+    elseif effect == "Humans_NoSell" then
         msg("  → ongoing: bot never discards a card for coins", CARD_COLORS.Green)
-    elseif pick.effect == "Elves_IgnoreSkills" then
+    elseif effect == "Elves_IgnoreSkills" then
         msg("  → ongoing: bot will ignore Skill cards", CARD_COLORS.Green)
-    elseif pick.effect == "Elves_NoRepeatYellow" then
+    elseif effect == "Elves_NoRepeatYellow" then
         msg("  → ongoing: bot gains extra turn when playing Yellow cards", CARD_COLORS.Green)
-    elseif pick.effect == "Elves_RedCard" then
+    elseif effect == "Elves_RedCard" then
         msg("  → ongoing: bot follows red card instructions for any region", CARD_COLORS.Green)
-    elseif pick.effect == "Humans_ExtraUnit" then
+    elseif effect == "Humans_ExtraUnit" then
         msg("  → ongoing: bot places 1 extra unit on Red cards", CARD_COLORS.Green)
-    elseif pick.effect == "Humans_QuestYellow" then
+    elseif effect == "Humans_QuestYellow" then
         msg("  → ongoing: Yellow cards also advance quest track +1", CARD_COLORS.Green)
-    elseif pick.effect == "Dwarves_NoCost" then
+    elseif effect == "Dwarves_NoCost" then
         msg("  → ongoing: landmark cost reduced (no fortress multiplier)", CARD_COLORS.Green)
-    elseif pick.effect == "Ents_TripleManeuver" then
+    elseif effect == "Ents_TripleManeuver" then
         msg("  → ongoing: Purple card movement rolled 3 times", CARD_COLORS.Green)
-    elseif pick.effect == "Wizards_DoubleUnits" then
+    elseif effect == "Wizards_DoubleUnits" then
         msg("  → ongoing: bot follows Red card for both unit placements", CARD_COLORS.Green)
-    elseif pick.effect == "Hobbits_RedUnits" then
+    elseif effect == "Hobbits_RedUnits" then
         msg("  → ongoing: Blue card also places 1 unit in any region", CARD_COLORS.Green)
     end
 end
@@ -1007,9 +1007,12 @@ local function resolvePurpleMovement(botSide, count)
                 local destZone = getObjectFromGUID(REGION_BY_NAME[dest.name])
                 if srcZone and destZone then
                     local destPos = destZone.getPosition()
+                    local slot = unitsPendingInRegion[dest.name] or 0
                     for _, obj in ipairs(srcZone.getObjects()) do
-                        if obj.hasTag("Unit") and obj.hasTag(botName) then
-                            obj.setPositionSmooth({destPos.x, destPos.y + 0.5, destPos.z}, false, false)
+                        if obj.hasTag("Unit") and obj.hasTag(botName) and not movedUnitGuids[obj.getGUID()] then
+                            movedUnitGuids[obj.getGUID()] = true
+                            obj.setPositionSmooth({destPos.x + slot * 0.5, destPos.y + 0.5, destPos.z}, false, false)
+                            unitsPendingInRegion[dest.name] = slot + 1
                             break
                         end
                     end
@@ -1359,9 +1362,12 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
     local cost       = hasEffect("Dwarves_NoCost") and baseCost or (baseCost + botRegions)
     local available  = getAvailableLandmarks()
 
+    local costBreakdown = hasEffect("Dwarves_NoCost")
+        and (baseCost .. " base, +" .. botRegions .. " fortress cost waived by Dwarves token")
+        or  (baseCost .. " base + " .. botRegions .. " fortresses")
     msg("Coins: " .. botCoins
         .. " | Landmark cost: " .. cost
-        .. " (" .. baseCost .. " base + " .. botRegions .. " fortresses)"
+        .. " (" .. costBreakdown .. ")"
         .. " | Available tiles: " .. #available, CARD_COLORS.General)
 
     if botCoins >= cost and #available > 0 then
