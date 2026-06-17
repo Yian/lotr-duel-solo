@@ -774,6 +774,8 @@ function onChat(text)
         bot.debugFortressPos()
     elseif text == "!bot discardpos" then
         bot.debugDiscardPos()
+    elseif text == "!bot regions" then
+        bot.debugRegions()
     elseif text == "!log" then
         LOGGING = not LOGGING
         Wait.time(function()
@@ -1087,9 +1089,9 @@ local LANDMARK_DATA = {
     ["998a13"] = { name = "Erebor",       region = "Rhovanion", coins = 5, move = 1 },
     ["159945"] = { name = "Grey Havens",  region = "Lindon",    raceToken = true },
     ["f9dae8"] = { name = "Helm's Deep",  region = "Rohan",     units = 3 },
-    ["f07c41"] = { name = "Isengard",     region = "Enedwaith", quest = 1, note = "discard 1 Grey card from opponent's play area" },
+    ["f07c41"] = { name = "Isengard",     region = "Enedwaith", quest = 1, note = "discard your grey card from the skill with fewest icons (tie: highest chapter; prefer chaining symbol)" },
     ["c48847"] = { name = "Minas Tirith", region = "Gondor",    units = 1, quest = 2 },
-    ["87f456"] = { name = "Grond",        note = "remove opponent's fortress from region with most of their units" },
+    ["87f456"] = { name = "Grond",        grond = true },
     ["b645f6"] = { name = "The Shire",    note = "reveal next Decision card; play matching card top-left → bottom-right" },
 }
 
@@ -1650,6 +1652,14 @@ local function placeUnitsInRegion(botSide, regionName, count)
         msg("  (no available units to place)")
     else
         msg("  → placed " .. placed .. " unit(s) in " .. rc(regionName), CARD_COLORS.Placement)
+        -- Check for battle: bot units placed into a region with player units
+        local regions = getRegionData(botSide)
+        for _, r in ipairs(regions) do
+            if r.name == regionName and r.playerU > 0 then
+                msg("  ⚔ BATTLE in " .. rc(regionName) .. " — press the battle button!", CARD_COLORS.General)
+                break
+            end
+        end
     end
 end
 
@@ -1700,7 +1710,31 @@ local function placeLandmarkTile(tile, botSide)
     tile.setPositionSmooth({slotX, zonePos.y + 0.3, zonePos.z}, false, false)
 end
 
+local function returnFortressToSupply(obj, oppName, oppSide)
+    for _, fo in ipairs(getAllObjects()) do
+        if fo ~= obj and fo.hasTag("Fortress") and fo.hasTag(oppName) then
+            local inRegion = false
+            for _, g in ipairs(REGION_ZONE_GUIDS) do
+                local z = getObjectFromGUID(g)
+                if z then for _, zo in ipairs(z.getObjects()) do
+                    if zo == fo then inRegion = true; break end
+                end end
+                if inRegion then break end
+            end
+            if not inRegion then
+                local fp = fo.getPosition()
+                obj.setPositionSmooth({fp.x + 0.6, fp.y, fp.z}, false, false)
+                return
+            end
+        end
+    end
+    local lz = getObjectFromGUID(players[oppSide] and players[oppSide].playZones["Landmark"])
+    if lz then local lp = lz.getPosition(); obj.setPositionSmooth({lp.x, lp.y + 0.5, lp.z}, false, false) end
+end
+
 local function destroyPlayerFortress(botSide)
+    local oppSide = botSide == "Red" and "Yellow" or "Red"
+    local oppName = players[botSide].name == "Sauron" and "Fellowship" or "Sauron"
     local regions = getRegionData(botSide)
     local candidates = {}
     for _, r in ipairs(regions) do
@@ -1718,16 +1752,86 @@ local function destroyPlayerFortress(botSide)
     local zoneGuid = REGION_BY_NAME[target.name]
     local zone = zoneGuid and getObjectFromGUID(zoneGuid)
     if zone then
-        local oppName = players[botSide].name == "Sauron" and "Fellowship" or "Sauron"
         for _, obj in ipairs(zone.getObjects()) do
             if obj.hasTag("Fortress") and obj.hasTag(oppName) then
-                msg("  → removing " .. oppName .. "'s fortress from " .. rc(target.name))
-                obj.destruct()
+                msg("  → returning " .. oppName .. "'s fortress from " .. rc(target.name))
+                returnFortressToSupply(obj, oppName, oppSide)
                 return
             end
         end
     end
     msg("  (fortress object not found in " .. rc(target.name) .. ")")
+end
+
+local function resolveGrond(botSide)
+    local oppSide  = botSide == "Red" and "Yellow" or "Red"
+    local regions  = getRegionData(botSide)
+    local oppName  = players[botSide].name == "Sauron" and "Fellowship" or "Sauron"
+
+    -- Find regions where player has a fortress; pick the one with most units
+    local candidates = {}
+    for _, r in ipairs(regions) do
+        if r.playerFort then table.insert(candidates, r) end
+    end
+    if #candidates == 0 then
+        msg("Grond: opponent has no fortresses to remove"); return
+    end
+    table.sort(candidates, function(a, b) return a.playerU > b.playerU end)
+    local target = candidates[1]
+    if #candidates > 1 and candidates[2].playerU == target.playerU then
+        local names = {}
+        for _, c in ipairs(candidates) do
+            if c.playerU == target.playerU then table.insert(names, rc(c.name)) end
+        end
+        msg("Grond: tie on most units — roll die. Candidates: " .. table.concat(names, " / "))
+        target = candidates[math.random(#candidates)]
+    end
+
+    -- Return fortress to player's supply (near their other unplaced fortresses)
+    local zoneGuid = REGION_BY_NAME[target.name]
+    local zone     = zoneGuid and getObjectFromGUID(zoneGuid)
+    if zone then
+        for _, obj in ipairs(zone.getObjects()) do
+            if obj.hasTag("Fortress") and obj.hasTag(oppName) then
+                msg("Grond: returning " .. oppName .. "'s fortress from " .. rc(target.name))
+                returnFortressToSupply(obj, oppName, oppSide)
+                break
+            end
+        end
+    end
+
+    -- Retreat units to an adjacent region already occupied by the player
+    if target.playerU > 0 and zone then
+        local retreatTo = nil
+        for _, adjName in ipairs(REGION_ADJ[target.name] or {}) do
+            for _, r in ipairs(regions) do
+                if r.name == adjName and (r.playerU > 0 or r.playerFort) then
+                    retreatTo = r; break
+                end
+            end
+            if retreatTo then break end
+        end
+
+        if retreatTo then
+            local destGuid = REGION_BY_NAME[retreatTo.name]
+            local destZone = destGuid and getObjectFromGUID(destGuid)
+            if destZone then
+                local destPos = destZone.getPosition()
+                local moved = 0
+                for _, obj in ipairs(zone.getObjects()) do
+                    if obj.hasTag("Unit") and obj.hasTag(oppName) then
+                        obj.setPositionSmooth({destPos.x + moved*0.5, destPos.y+0.5, destPos.z}, false, false)
+                        moved = moved + 1
+                    end
+                end
+                if moved > 0 then
+                    msg("Grond: " .. moved .. " unit(s) retreat from " .. rc(target.name) .. " → " .. rc(retreatTo.name))
+                end
+            end
+        else
+            msg("Grond: no adjacent player region — units remain in " .. rc(target.name))
+        end
+    end
 end
 
 local function advanceQuestTrack(botSide)
@@ -1779,13 +1883,14 @@ local function placeFortressInRegion(botSide, regionName)
     msg("  (no available fortress to place in " .. rc(regionName) .. ")")
 end
 
-local resolveBaradDur  -- forward declaration; defined after announceCardEffect
+local resolvePurpleMovement  -- forward declaration; defined after resolveBlueCard
+local resolveBaradDur        -- forward declaration; defined after announceCardEffect
 
-local function resolveLandmarkEffect(tile, botSide, charData)
+local function resolveLandmarkEffect(tile, botSide, charData, onDone)
     local data = LANDMARK_DATA[tile.getGUID()]
     if not data then
         msg("LANDMARK: " .. tile.getName() .. " — add GUID " .. tile.getGUID() .. " to LANDMARK_DATA")
-        return
+        if onDone then onDone() end; return
     end
 
     if data.region    then placeFortressInRegion(botSide, data.region) end
@@ -1799,10 +1904,22 @@ local function resolveLandmarkEffect(tile, botSide, charData)
     end
     if data.coins     then players.addCoins(players[botSide], data.coins); msg("  → +" .. data.coins .. " coins") end
     if data.name      then msg("LANDMARK: " .. data.name) end
-    if data.move      then resolvePurpleMovement(botSide, data.move) end
     if data.baradDur  then resolveBaradDur(botSide, charData) end
+    if data.grond     then resolveGrond(botSide) end
     if data.raceToken then msg("  → advisory: take top 2 tokens of any Race, choose 1 to keep, return other facedown") end
     if data.note      then msg("  → advisory: " .. data.note) end
+
+    if data.move then
+        -- Delay so freshly placed units settle in zones before movement reads region data.
+        -- onDone is called after movement completes so the turn doesn't end too early.
+        local moveCount = data.move
+        Wait.time(function()
+            resolvePurpleMovement(botSide, moveCount)
+            if onDone then onDone() end
+        end, 1.0)
+    else
+        if onDone then onDone() end
+    end
 end
 
 -- ================================================================
@@ -2017,36 +2134,68 @@ local function removePlayerUnit(botSide)
     msg("  (unit object not found in " .. rc(target.name) .. ")")
 end
 
-local function resolvePurpleMovement(botSide, count)
+resolvePurpleMovement = function(botSide, count)
     local botName = players[botSide].name
+    -- Track committed moves so each iteration sees correct effective counts
+    local pendingOut = {}  -- regionName → units leaving (not yet reflected in zone)
+    local pendingIn  = {}  -- regionName → units arriving (not yet reflected in zone)
+
     for i = 1, count do
         local regions = getRegionData(botSide)
+        -- Apply pending adjustments so each iteration sees accurate counts
+        for _, r in ipairs(regions) do
+            r.botU = r.botU - (pendingOut[r.name] or 0) + (pendingIn[r.name] or 0)
+        end
+
         local botCount = 0
         for _, r in ipairs(regions) do
             if r.botU > 0 or r.botFort then botCount = botCount + 1 end
         end
 
         local dest = nil
-        if botCount == 6 then
+        -- P1: take the 7th region to complete conquest
+        if botCount >= 6 then
             for _, r in ipairs(regions) do
                 if r.botU == 0 and not r.botFort then dest = r; break end
             end
         end
+        -- P2: expand into a truly empty region (no player units or fortress)
+        if not dest then
+            for _, r in ipairs(regions) do
+                if r.botU == 0 and not r.botFort and r.playerU == 0 and not r.playerFort then dest = r; break end
+            end
+        end
+        -- P3: no bot presence, player has fortress but no units (move in alongside)
+        if not dest then
+            for _, r in ipairs(regions) do
+                if r.botU == 0 and not r.botFort and r.playerU == 0 then dest = r; break end
+            end
+        end
+        -- P4: no bot presence, player units present but no fortress (can displace)
+        if not dest then
+            for _, r in ipairs(regions) do
+                if r.botU == 0 and not r.botFort and not r.playerFort then dest = r; break end
+            end
+        end
+        -- P5: no bot presence, any (includes fortress regions)
         if not dest then
             for _, r in ipairs(regions) do
                 if r.botU == 0 and not r.botFort then dest = r; break end
             end
         end
+        -- P6: player units outnumbered, no fortress (attack)
         if not dest then
             for _, r in ipairs(regions) do
                 if r.playerU > 0 and r.playerU <= count and not r.playerFort then dest = r; break end
             end
         end
+        -- P7: player units outnumbered, with fortress
         if not dest then
             for _, r in ipairs(regions) do
                 if r.playerU > 0 and r.playerU <= count then dest = r; break end
             end
         end
+        -- P8: roll die
         if not dest then
             local roll = math.random(#regions)
             dest = regions[roll]
@@ -2054,12 +2203,30 @@ local function resolvePurpleMovement(botSide, count)
         end
 
         if dest then
+            -- Source: units trade 1:1 in battle, so effective spendable = botU - playerU
+            -- Prefer regions with no player units first; require at least 1 unit spare after battle
             local source = nil
             for _, r in ipairs(regions) do
-                if r.botU > 1 or (r.botU > 0 and r.botFort) then source = r; break end
+                local avail = r.botU - r.playerU
+                if avail > 1 and r.playerU == 0 then
+                    if not source or avail > (source.botU - source.playerU) then source = r end
+                end
+            end
+            if not source then
+                for _, r in ipairs(regions) do
+                    local avail = r.botU - r.playerU
+                    if avail > 1 then
+                        if not source or avail > (source.botU - source.playerU) then source = r end
+                    end
+                end
             end
             if source then
+                pendingOut[source.name] = (pendingOut[source.name] or 0) + 1
+                pendingIn[dest.name]    = (pendingIn[dest.name]    or 0) + 1
                 msg("  → movement " .. i .. ": " .. rc(source.name) .. " → " .. rc(dest.name), CARD_COLORS.Placement)
+                if dest.playerU > 0 then
+                    msg("  ⚔ BATTLE in " .. rc(dest.name) .. " — press the battle button!", CARD_COLORS.General)
+                end
                 local srcZone  = getObjectFromGUID(REGION_BY_NAME[source.name])
                 local destZone = getObjectFromGUID(REGION_BY_NAME[dest.name])
                 if srcZone and destZone then
@@ -2168,6 +2335,29 @@ function bot.debugFortressPos()
                     printToAll(string.format("%s: x=%.2f y=%.2f z=%.2f", regionName, p.x, p.y, p.z))
                 end
             end
+        end
+    end
+end
+
+function bot.debugRegions(botSide)
+    botSide = botSide or "Sauron"
+    local botName = players[botSide] and players[botSide].name or botSide
+    for _, guid in ipairs(REGION_ZONE_GUIDS) do
+        local zone = getObjectFromGUID(guid)
+        local regionName = REGION_NAMES[guid] or guid
+        if not zone then
+            printToAll("[FF4444]" .. regionName .. " [" .. guid .. "]: ZONE NOT FOUND[-]")
+        else
+            local botU, playerU, botFort, playerFort = 0, 0, false, false
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.hasTag("Unit") then
+                    if obj.hasTag(botName) then botU = botU + 1 else playerU = playerU + 1 end
+                elseif obj.hasTag("Fortress") then
+                    if obj.hasTag(botName) then botFort = true else playerFort = true end
+                end
+            end
+            printToAll(string.format("%s: botU=%d playerU=%d botFort=%s playerFort=%s",
+                regionName, botU, playerU, tostring(botFort), tostring(playerFort)))
         end
     end
 end
@@ -2602,16 +2792,17 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
         end
         placeLandmarkTile(chosen.obj, botSide)
         players.removeCoins(botPlayer, cost)
-        resolveLandmarkEffect(chosen.obj, botSide, charData)
-        if hasEffect("Dwarves_NoRepeatLandmark") and not skipRepeat then
-            msg("EXTRA TURN (Dwarves token: landmark purchased).", CARD_COLORS.General)
-            Wait.time(function()
-                bot.takeTurn(botSide, character, chapterCount, true)
-            end, 2)
-            return true
-        end
-        msg("====== BOT TURN END — your turn ======", CARD_COLORS.General)
-        Wait.time(botEndTurn, 1.0)
+        resolveLandmarkEffect(chosen.obj, botSide, charData, function()
+            if hasEffect("Dwarves_NoRepeatLandmark") and not skipRepeat then
+                msg("EXTRA TURN (Dwarves token: landmark purchased).", CARD_COLORS.General)
+                Wait.time(function()
+                    bot.takeTurn(botSide, character, chapterCount, true)
+                end, 2)
+                return
+            end
+            msg("====== BOT TURN END — your turn ======", CARD_COLORS.General)
+            Wait.time(botEndTurn, 1.0)
+        end)
         return true
     end
 

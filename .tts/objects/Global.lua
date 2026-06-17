@@ -730,6 +730,8 @@ function onChat(text)
         bot.debugFortressPos()
     elseif text == "!bot discardpos" then
         bot.debugDiscardPos()
+    elseif text == "!bot regions" then
+        bot.debugRegions()
     elseif text == "!log" then
         LOGGING = not LOGGING
         Wait.time(function()
