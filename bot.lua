@@ -99,6 +99,30 @@ local REGION_NAMES = {
 local REGION_BY_NAME = {}
 for guid, name in pairs(REGION_NAMES) do REGION_BY_NAME[name] = guid end
 
+local REGION_HEX = {
+    Arnor     = "9B9B9B",
+    Gondor    = "4A90D9",
+    Rohan     = "5DBB63",
+    Lindon    = "00B4CC",
+    Rhovanion = "A8D44D",
+    Enedwaith = "8B3A62",
+    Mordor    = "CC3333",
+}
+local function rc(name)
+    local hex = REGION_HEX[name]
+    return hex and ("[" .. hex .. "]" .. name .. "[-]") or name
+end
+
+local REGION_FORTRESS_POS = {
+    Arnor     = {x = -2.73, y = 2.57, z = 11.36},
+    Gondor    = {x = -0.80, y = 2.50, z =  3.62},
+    Rohan     = {x =  1.20, y = 2.50, z =  6.60},
+    Lindon    = {x = -7.40, y = 2.57, z = 10.41},
+    Rhovanion = {x =  3.51, y = 2.57, z = 10.33},
+    Enedwaith = {x = -3.51, y = 2.57, z =  7.01},
+    Mordor    = {x =  4.92, y = 2.50, z =  3.98},
+}
+
 local REGION_ADJ = {
     Rhovanion = {"Mordor", "Rohan", "Arnor"},
     Mordor    = {"Rhovanion", "Gondor", "Rohan"},
@@ -155,6 +179,26 @@ local RACE_TOKEN_GUIDS = {
     Humans  = {"e3370d", "e786d8", "a4b3b5"},
     Ents    = {"1bb39e", "6e2f4c", "8b5942"},
     Wizards = {"1e9429", "1423e6", "f1db3c"},
+}
+
+-- GUIDs of all chapter cards (any colour) that have a chaining symbol
+local CHAIN_CARD_GUIDS = {
+    ["73d9a8"] = true,
+    ["a38bbc"] = true,
+    ["39e1b9"] = true,
+    ["346e4c"] = true,
+    ["a4d2d7"] = true,
+    ["7c9613"] = true,
+    ["29dabc"] = true,
+    ["1da78b"] = true,
+    ["4b57fd"] = true,
+    ["f8ea86"] = true,
+    ["b03533"] = true,
+    ["7eb709"] = true,
+    ["4b57fd"] = true,
+    ["4b57fd"] = true,
+    ["4b57fd"] = true,
+    ["4b57fd"] = true
 }
 
 -- Maps red chapter card GUID → {regions = {name1, name2}, units = N}
@@ -396,9 +440,6 @@ local function findBotCard(decision, charData, chapterCount)
         cards = filtered
         if #cards == 0 then return nil end
     end
-    local names = {}
-    for _, c in ipairs(cards) do names[#names+1] = (c.name ~= "" and c.name or "?") .. "(z=" .. string.format("%.1f", c.z) .. ")" end
-    msg("Ch" .. tostring(chapterCount) .. " available: " .. table.concat(names, ", "))
 
     local ordered = {}
     if decision.dir == "LR" then
@@ -533,7 +574,7 @@ local function advisePlacement(botSide, numUnits, allowedRegions)
     if botCount == 6 then
         for _, r in ipairs(regions) do
             if r.botU == 0 and not r.botFort then
-                msg("  ↳ " .. r.name .. " → CONQUER VICTORY! (" .. numUnits .. " unit(s))")
+                msg("  ↳ " .. rc(r.name) .. " → CONQUER VICTORY! (" .. numUnits .. " unit(s))")
                 return r.name
             end
         end
@@ -541,35 +582,35 @@ local function advisePlacement(botSide, numUnits, allowedRegions)
     -- Priority 2: no bot presence at all
     for _, r in ipairs(regions) do
         if r.botU == 0 and not r.botFort then
-            msg("  ↳ " .. r.name .. " (no bot presence, " .. numUnits .. " unit(s))")
+            msg("  ↳ " .. rc(r.name) .. " (no bot presence, " .. numUnits .. " unit(s))")
             return r.name
         end
     end
     -- Priority 3: contest player, no player fortress
     for _, r in ipairs(regions) do
         if r.playerU > 0 and r.playerU <= numUnits and not r.playerFort then
-            msg("  ↳ " .. r.name .. " (contest — player has no fortress, " .. numUnits .. " unit(s))")
+            msg("  ↳ " .. rc(r.name) .. " (contest — player has no fortress, " .. numUnits .. " unit(s))")
             return r.name
         end
     end
     -- Priority 4: contest player, with player fortress
     for _, r in ipairs(regions) do
         if r.playerU > 0 and r.playerU <= numUnits then
-            msg("  ↳ " .. r.name .. " (contest — player has fortress, " .. numUnits .. " unit(s))")
+            msg("  ↳ " .. rc(r.name) .. " (contest — player has fortress, " .. numUnits .. " unit(s))")
             return r.name
         end
     end
     -- Priority 5: roll die
     if #regions == 0 then return nil end
     local roll = math.random(#regions)
-    msg("  ↳ No clear target — roll die → " .. regions[roll].name .. " (" .. numUnits .. " unit(s))")
+    msg("  ↳ No clear target — roll die → " .. rc(regions[roll].name) .. " (" .. numUnits .. " unit(s))")
     return regions[roll].name
 end
 
 local function placeUnitsInRegion(botSide, regionName, count)
     local zoneGuid = REGION_BY_NAME[regionName]
     local zone     = zoneGuid and getObjectFromGUID(zoneGuid)
-    if not zone then msg("  (zone not found for " .. regionName .. ")") return end
+    if not zone then msg("  (zone not found for " .. rc(regionName) .. ")") return end
     local zonePos = zone.getPosition()
 
     local pending = unitsPendingInRegion[regionName] or 0
@@ -602,7 +643,7 @@ local function placeUnitsInRegion(botSide, regionName, count)
     if placed == 0 then
         msg("  (no available units to place)")
     else
-        msg("  → placed " .. placed .. " unit(s) in " .. regionName, CARD_COLORS.Placement)
+        msg("  → placed " .. placed .. " unit(s) in " .. rc(regionName), CARD_COLORS.Placement)
     end
 end
 
@@ -666,7 +707,7 @@ local function destroyPlayerFortress(botSide)
     table.sort(candidates, function(a, b) return a.playerU < b.playerU end)
     local target = candidates[1]
     if #candidates > 1 and candidates[2].playerU == target.playerU then
-        msg("  → tie on fewest units — roll die. Candidates: " .. target.name .. " / " .. candidates[2].name)
+        msg("  → tie on fewest units — roll die. Candidates: " .. rc(target.name) .. " / " .. rc(candidates[2].name))
     end
     local zoneGuid = REGION_BY_NAME[target.name]
     local zone = zoneGuid and getObjectFromGUID(zoneGuid)
@@ -674,13 +715,13 @@ local function destroyPlayerFortress(botSide)
         local oppName = players[botSide].name == "Sauron" and "Fellowship" or "Sauron"
         for _, obj in ipairs(zone.getObjects()) do
             if obj.hasTag("Fortress") and obj.hasTag(oppName) then
-                msg("  → removing " .. oppName .. "'s fortress from " .. target.name)
+                msg("  → removing " .. oppName .. "'s fortress from " .. rc(target.name))
                 obj.destruct()
                 return
             end
         end
     end
-    msg("  (fortress object not found in " .. target.name .. ")")
+    msg("  (fortress object not found in " .. rc(target.name) .. ")")
 end
 
 local function advanceQuestTrack(botSide)
@@ -705,7 +746,7 @@ end
 local function placeFortressInRegion(botSide, regionName)
     local zoneGuid = REGION_BY_NAME[regionName]
     local zone = zoneGuid and getObjectFromGUID(zoneGuid)
-    if not zone then msg("  (zone not found for " .. regionName .. ")") return end
+    if not zone then msg("  (zone not found for " .. rc(regionName) .. ")") return end
     local zonePos = zone.getPosition()
     local botName = players[botSide].name
     for _, obj in ipairs(getAllObjects()) do
@@ -721,14 +762,15 @@ local function placeFortressInRegion(botSide, regionName)
                 if inRegion then break end
             end
             if not inRegion then
-                obj.setPositionSmooth({zonePos.x, zonePos.y + 0.5, zonePos.z}, false, false)
+                local fp = REGION_FORTRESS_POS[regionName] or {x = zonePos.x, y = zonePos.y + 0.5, z = zonePos.z}
+                obj.setPositionSmooth(fp, false, false)
                 players.addRegion(players[botSide], regionName)
-                msg("  → fortress placed in " .. regionName)
+                msg("  → fortress placed in " .. rc(regionName))
                 return
             end
         end
     end
-    msg("  (no available fortress to place in " .. regionName .. ")")
+    msg("  (no available fortress to place in " .. rc(regionName) .. ")")
 end
 
 local function resolveLandmarkEffect(tile, botSide)
@@ -740,7 +782,13 @@ local function resolveLandmarkEffect(tile, botSide)
 
     if data.region    then placeFortressInRegion(botSide, data.region) end
     if data.units     then placeUnitsInRegion(botSide, data.region, data.units) end
-    if data.quest     then for _ = 1, data.quest do advanceQuestTrack(botSide) end end
+    if data.quest then
+        advanceQuestTrack(botSide)
+        for i = 2, data.quest do
+            local delay = (i - 1) * 0.6
+            Wait.time(function() advanceQuestTrack(botSide) end, delay)
+        end
+    end
     if data.coins     then players.addCoins(players[botSide], data.coins); msg("  → +" .. data.coins .. " coins") end
     if data.name      then msg("LANDMARK: " .. data.name) end
     if data.move      then msg("  → advisory: complete " .. data.move .. " movement(s) on the central board") end
@@ -940,7 +988,7 @@ local function removePlayerUnit(botSide)
         end
         if #candidates > 0 then
             target = candidates[math.random(#candidates)]
-            msg("  → no priority match — roll die → " .. target.name)
+            msg("  → no priority match — roll die → " .. rc(target.name))
         end
     end
 
@@ -951,13 +999,13 @@ local function removePlayerUnit(botSide)
     if zone then
         for _, obj in ipairs(zone.getObjects()) do
             if obj.hasTag("Unit") and obj.hasTag(oppName) then
-                msg("  → removed player unit from " .. target.name, CARD_COLORS.Placement)
+                msg("  → removed player unit from " .. rc(target.name), CARD_COLORS.Placement)
                 obj.destruct()
                 return
             end
         end
     end
-    msg("  (unit object not found in " .. target.name .. ")")
+    msg("  (unit object not found in " .. rc(target.name) .. ")")
 end
 
 local function resolvePurpleMovement(botSide, count)
@@ -993,7 +1041,7 @@ local function resolvePurpleMovement(botSide, count)
         if not dest then
             local roll = math.random(#regions)
             dest = regions[roll]
-            msg("  → movement " .. i .. ": roll die → " .. dest.name)
+            msg("  → movement " .. i .. ": roll die → " .. rc(dest.name))
         end
 
         if dest then
@@ -1002,7 +1050,7 @@ local function resolvePurpleMovement(botSide, count)
                 if r.botU > 1 or (r.botU > 0 and r.botFort) then source = r; break end
             end
             if source then
-                msg("  → movement " .. i .. ": " .. source.name .. " → " .. dest.name, CARD_COLORS.Placement)
+                msg("  → movement " .. i .. ": " .. rc(source.name) .. " → " .. rc(dest.name), CARD_COLORS.Placement)
                 local srcZone  = getObjectFromGUID(REGION_BY_NAME[source.name])
                 local destZone = getObjectFromGUID(REGION_BY_NAME[dest.name])
                 if srcZone and destZone then
@@ -1018,7 +1066,7 @@ local function resolvePurpleMovement(botSide, count)
                     end
                 end
             else
-                msg("  → movement " .. i .. ": target " .. dest.name .. " — no movable unit")
+                msg("  → movement " .. i .. ": target " .. rc(dest.name) .. " — no movable unit")
             end
         end
     end
@@ -1096,6 +1144,20 @@ local function resolveGreenCard(obj, botSide, decision)
         msg("ALLIANCE VICTORY: all 6 races claimed" .. eagleNote .. "!", CARD_COLORS.Green)
     else
         msg("Alliance: " .. botTokenCount .. "/6 tokens" .. eagleNote .. " — need " .. (6 - botTokenCount) .. " more | claimed: " .. table.concat(claimedRaces, ", "), CARD_COLORS.Green)
+    end
+end
+
+function bot.debugFortressPos()
+    for guid, regionName in pairs(REGION_NAMES) do
+        local zone = getObjectFromGUID(guid)
+        if zone then
+            for _, obj in ipairs(zone.getObjects()) do
+                if obj.hasTag("Fortress") then
+                    local p = obj.getPosition()
+                    printToAll(string.format("%s: x=%.2f y=%.2f z=%.2f", regionName, p.x, p.y, p.z))
+                end
+            end
+        end
     end
 end
 
@@ -1249,7 +1311,7 @@ end
 
 local function applyCharacterPower(charData, card, decision, botSide)
     local cardObj  = card and card.obj
-    local hasChain = decision and decision.repeat_ ~= nil
+    local hasChain = cardObj and CHAIN_CARD_GUIDS[cardObj.getGUID()] == true
 
     if charData.powerEffect then
         local colorMatch = not charData.powerColor
@@ -1434,7 +1496,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             botEndTurn()
             return
         end
-        msg("Decision card #" .. cardIdx .. ": [" .. decision.dir .. "] " .. table.concat(decision.priority, " → "), CARD_COLORS.General)
+
 
         -- Pause so the card flip is visible before the chapter card action
         Wait.time(function()

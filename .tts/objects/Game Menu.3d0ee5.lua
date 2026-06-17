@@ -705,7 +705,7 @@ function selectSide(player, side)
     end
 
     self.UI.hide("sideSelector")
-    self.UI.setAttribute("setupTitle", "text", "Character:")
+    self.UI.setAttribute("setupTitle", "text", "Select opponent:")
     soloPage = 2
     spawnCharacterCards()
 end
