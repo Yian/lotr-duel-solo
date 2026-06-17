@@ -373,7 +373,7 @@ function setupChapter(color, input)
         currentPlayer = 1,
         shire = setup["shire"],
         grond = setup["grond"],
-        allies = setup["allies"],
+        allies = not setup["solo"] and setup["allies"],
         sfx = setup["sfx"],
         solo = setup["solo"],
         botSide = setup["botSide"],

@@ -417,7 +417,7 @@ function setupChapter(color, input)
         currentPlayer = 1,
         shire = setup["shire"],
         grond = setup["grond"],
-        allies = setup["allies"],
+        allies = not setup["solo"] and setup["allies"],
         sfx = setup["sfx"],
         solo = setup["solo"],
         botSide = setup["botSide"],
@@ -749,7 +749,7 @@ function selectSide(player, side)
     end
 
     self.UI.hide("sideSelector")
-    self.UI.setAttribute("setupTitle", "text", "Character:")
+    self.UI.setAttribute("setupTitle", "text", "Select opponent:")
     soloPage = 2
     spawnCharacterCards()
 end
