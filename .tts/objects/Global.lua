@@ -57,6 +57,8 @@ local logger = require("logger")
 local stats = require("stats")
 local loc = require("localization")
 
+local DEFAULT_CHARACTER = "Elrond"
+
 local allies = require("allies")
 local bot = require("bot")
 
@@ -85,7 +87,7 @@ game = {
     allies = false,
     solo = false,
     botSide = "Red",
-    botCharacter = "Witch-King",
+    botCharacter = DEFAULT_CHARACTER,
     winner = "",
     condition = "",
     startTime = nil,
@@ -164,7 +166,7 @@ function onLoad(save)
         game.startTime = data.startTime
         game.solo = data.solo or false
         game.botSide = data.botSide or "Red"
-        game.botCharacter = data.botCharacter or "Witch-King"
+        game.botCharacter = data.botCharacter or DEFAULT_CHARACTER
         bot.restoreState(data.botState)
 
         for _, player in pairs(players) do

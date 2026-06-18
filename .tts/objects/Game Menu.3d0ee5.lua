@@ -2,6 +2,8 @@ local colors = require("colors")
 local loc = require("localization")
 local ui = require("ui")
 
+local DEFAULT_CHARACTER = "Elrond"
+
 local GAME_MENU_XML = [[
 <Defaults>
     <Text class="title" font="Fonts/Ringbearer" fontSize="500" color="White" outline="Black" outlineSize="12"/>
@@ -222,7 +224,7 @@ local setup = {
     ["sfx"] = true,
     ["solo"] = false,
     ["botSide"] = "Red",
-    ["botCharacter"] = "Witch-King",
+    ["botCharacter"] = DEFAULT_CHARACTER,
 }
 
 local CHARACTER_MAP = {
@@ -797,7 +799,7 @@ function selectCharacterFromCard(charKey)
         selectedCharCardObj.setPositionSmooth({p.x, 2.1, p.z}, false, false)
         selectedCharCardObj.highlightOff()
     end
-    setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
+    setup["botCharacter"] = CHARACTER_MAP[charKey] or DEFAULT_CHARACTER
     selectedCharCardObj   = charCardObjs[charKey]
     if selectedCharCardObj then
         local p = selectedCharCardObj.getPosition()
@@ -862,7 +864,7 @@ function selectCharacter(player, charKey)
         selectedCharBtn = "charRandomBtn"
         self.UI.setAttribute("charRandomBtn", "color", "rgba(250,197,28,0.85)")
     else
-        setup["botCharacter"] = CHARACTER_MAP[charKey] or "Witch-King"
+        setup["botCharacter"] = CHARACTER_MAP[charKey] or DEFAULT_CHARACTER
         selectedCharBtn = idMap[charKey]
         if selectedCharBtn then
             self.UI.setAttribute(selectedCharBtn, "color", "rgba(250,197,28,0.85)")

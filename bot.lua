@@ -245,8 +245,28 @@ local CARD_COLORS = {
 }
 local currentMsgColor = nil
 
+local PREFERRED_HEX = {
+    Red    = "FF4D33",
+    Yellow = "FFD91A",
+    Green  = "40CC40",
+    Blue   = "4D99FF",
+    Purple = "B34DFF",
+}
+local function prefix()
+    local name = currentCharacter or "BOT"
+    local charData = SOLO_CHARACTERS and SOLO_CHARACTERS[name]
+    local pref = charData and charData.preferred and charData.preferred[1]
+    local hex = pref and PREFERRED_HEX[pref]
+    if hex then
+        return "[[" .. hex .. "]" .. name .. "[-]] "
+    end
+    return "[" .. name .. "] "
+end
 local function msg(text, color)
-    printToAll("[BOT] " .. text, color or currentMsgColor or {r = 0.7, g = 0.5, b = 1.0})
+    printToAll(prefix() .. text, color or currentMsgColor or {r = 0.7, g = 0.5, b = 1.0})
+end
+local function broadcast(text, color)
+    broadcastToAll(prefix() .. text, color or currentMsgColor or {r = 0.7, g = 0.5, b = 1.0})
 end
 
 local function hasEffect(key) return botHeldEffects[key] == true end
@@ -1834,7 +1854,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
         players.removeCoins(botPlayer, cost)
         resolveLandmarkEffect(chosen.obj, botSide, charData, function()
             if hasEffect("Dwarves_NoRepeatLandmark") and not skipRepeat then
-                broadcastToAll("[BOT] EXTRA TURN (Dwarves token: landmark purchased)", CARD_COLORS.General)
+                broadcast("EXTRA TURN (Dwarves token: landmark purchased)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
@@ -1882,12 +1902,12 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             -- Elves_NoRepeatYellow: grant extra turn when yellow card played (unless already repeating)
             if hasEffect("Elves_NoRepeatYellow") and card.obj and card.obj.hasTag("Yellow") and not repeatMatch then
                 tokenExtraTurn = true
-                broadcastToAll("[BOT] EXTRA TURN (Elves token: yellow card played)", CARD_COLORS.Yellow)
+                broadcast("EXTRA TURN (Elves token: yellow card played)", CARD_COLORS.Yellow)
             end
             if repeatMatch then
                 questExtraTurn = false
                 tokenExtraTurn = false
-                broadcastToAll("[BOT] EXTRA TURN (decision card repeat symbol)", CARD_COLORS.General)
+                broadcast("EXTRA TURN (decision card repeat symbol)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
@@ -1895,7 +1915,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             end
             if questExtraTurn then
                 questExtraTurn = false
-                broadcastToAll("[BOT] EXTRA TURN (quest bonus: score 9)", CARD_COLORS.General)
+                broadcast("EXTRA TURN (quest bonus: score 9)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
@@ -1903,7 +1923,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             end
             if tokenExtraTurn then
                 tokenExtraTurn = false
-                broadcastToAll("[BOT] EXTRA TURN (alliance token bonus)", CARD_COLORS.General)
+                broadcast("EXTRA TURN (alliance token bonus)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
