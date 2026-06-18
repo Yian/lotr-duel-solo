@@ -619,7 +619,12 @@ function checkPassiveAbilities(player, cardType, guid, isEnter)
             end
             if isEnter then
                 if not LOGGING then return end
-                broadcastToColor(string.format("[%s][b][%s] [/b][-][%s]%s[-]", colors.cards["Green"], loc.get("races." .. effect.race, LANG), colors.cards[cardType], loc.get("effects." .. name, LANG)), color, "White")
+                local msg_ = string.format("[%s][b][%s] [/b][-][%s]%s[-]", colors.cards["Green"], loc.get("races." .. effect.race, LANG), colors.cards[cardType], loc.get("effects." .. name, LANG))
+                if Player[color] and Player[color].seated then
+                    broadcastToColor(msg_, color, "White")
+                else
+                    printToAll(msg_, "White")
+                end
             end
         end
     end

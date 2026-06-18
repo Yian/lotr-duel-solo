@@ -246,7 +246,7 @@ local CARD_COLORS = {
 local currentMsgColor = nil
 
 local function msg(text, color)
-    broadcastToAll("[BOT] " .. text, color or currentMsgColor or {r = 0.7, g = 0.5, b = 1.0})
+    printToAll("[BOT] " .. text, color or currentMsgColor or {r = 0.7, g = 0.5, b = 1.0})
 end
 
 local function hasEffect(key) return botHeldEffects[key] == true end
@@ -880,6 +880,7 @@ end
 
 local resolvePurpleMovement  -- forward declaration; defined after resolveBlueCard
 local resolveBaradDur        -- forward declaration; defined after announceCardEffect
+local resolveGreyHavens      -- forward declaration; defined after claimAllianceToken
 
 local function resolveLandmarkEffect(tile, botSide, charData, onDone)
     local data = LANDMARK_DATA[tile.getGUID()]
@@ -901,8 +902,16 @@ local function resolveLandmarkEffect(tile, botSide, charData, onDone)
     if data.name      then msg("LANDMARK: " .. data.name) end
     if data.baradDur  then resolveBaradDur(botSide, charData) end
     if data.grond     then resolveGrond(botSide) end
-    if data.raceToken then msg("  → advisory: take top 2 tokens of any Race, choose 1 to keep, return other facedown") end
-    if data.note      then msg("  → advisory: " .. data.note) end
+    if data.raceToken then resolveGreyHavens(botSide) end
+    if data.note then
+        if data.name == "Isengard" then
+            local oppSide = botSide == "Red" and "Yellow" or "Red"
+            local oppName = players[oppSide] and players[oppSide].name or "opponent"
+            broadcastToAll("⚠ " .. oppName .. ": " .. data.note, CARD_COLORS.Red)
+        else
+            msg("  → " .. data.note)
+        end
+    end
 
     if data.move then
         -- Delay so freshly placed units settle in zones before movement reads region data.
@@ -1262,6 +1271,40 @@ local function resolvePurpleCard(card, botSide)
     end
 end
 
+resolveGreyHavens = function(botSide)
+    local counts  = getBotRaceCounts(botSide)
+    local raceOrder = {"Elves", "Dwarves", "Hobbits", "Humans", "Ents", "Wizards"}
+    local chosenRace, bestCount = nil, -1
+    for _, race in ipairs(raceOrder) do
+        local n = counts[race] or 0
+        local raceData = alliances[race]
+        if raceData and raceData.pos and n > bestCount then
+            bestCount = n
+            chosenRace = race
+        end
+    end
+    if not chosenRace then
+        for _, race in ipairs(raceOrder) do
+            if alliances[race] and alliances[race].pos then chosenRace = race; break end
+        end
+    end
+    if not chosenRace then
+        msg("  → advisory: take top 2 tokens of any Race, keep 1")
+        return
+    end
+
+    local lz   = getObjectFromGUID(players[botSide].playZones["Landmark"])
+    local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
+    local xOff = (botSide == "Red") and -15.15 or 15.15
+    local dest = {lp.x + xOff, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+
+    msg("  → Grey Havens: reveal 2 " .. chosenRace .. " tokens — keep best (die roll), return other")
+    local tokenObj = takeRaceToken(chosenRace, dest)
+    players.addAlliance(players[botSide], chosenRace)
+    botTokenCount = botTokenCount + 1
+    claimAllianceToken(tokenObj and tokenObj.getGUID(), botSide, nil)
+end
+
 local function resolveGreenCard(obj, botSide, decision)
     local newRace = alliances.getAlliance(obj.getGMNotes())
     if not newRace then
@@ -1280,10 +1323,11 @@ local function resolveGreenCard(obj, botSide, decision)
         if n >= 2 and not botMatchedRaces[race] then newMatchRace = race end
     end
 
-    -- Destination: left column on bot board (shield/token slots)
+    -- Destination: token slots column on bot board (mirrored per side)
     local lz   = getObjectFromGUID(players[botSide].playZones["Landmark"])
     local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
-    local dest = {lp.x - 15.15, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+    local xOff = (botSide == "Red") and -15.15 or 15.15
+    local dest = {lp.x + xOff, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
 
     local chosenRace
     if newMatchRace then
@@ -1381,7 +1425,8 @@ function bot.debugTakeToken(botSide)
     local side = botSide or Global.getVar("game") and Global.getTable("game").botSide or "Red"
     local lz   = getObjectFromGUID(players[side].playZones["Landmark"])
     local lp   = lz and lz.getPosition() or {x=0, y=1.7, z=0}
-    local dest = {lp.x - 15.15, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
+    local xOff = (side == "Red") and -15.15 or 15.15
+    local dest = {lp.x + xOff, lp.y + 0.3, lp.z - 4.9 - botTokenCount * 2.5}
     takeRaceToken("Elves", dest)
     botTokenCount = botTokenCount + 1
     msg("DEBUG: placed Elves token (slot " .. (botTokenCount - 1) .. ")")
@@ -1789,7 +1834,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
         players.removeCoins(botPlayer, cost)
         resolveLandmarkEffect(chosen.obj, botSide, charData, function()
             if hasEffect("Dwarves_NoRepeatLandmark") and not skipRepeat then
-                msg("EXTRA TURN (Dwarves token: landmark purchased).", CARD_COLORS.General)
+                broadcastToAll("[BOT] EXTRA TURN (Dwarves token: landmark purchased)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
@@ -1837,12 +1882,12 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             -- Elves_NoRepeatYellow: grant extra turn when yellow card played (unless already repeating)
             if hasEffect("Elves_NoRepeatYellow") and card.obj and card.obj.hasTag("Yellow") and not repeatMatch then
                 tokenExtraTurn = true
-                msg("Extra turn (Elves token: yellow card played)")
+                broadcastToAll("[BOT] EXTRA TURN (Elves token: yellow card played)", CARD_COLORS.Yellow)
             end
             if repeatMatch then
                 questExtraTurn = false
                 tokenExtraTurn = false
-                msg("REPEAT TURN — bot takes another turn automatically.", CARD_COLORS.General)
+                broadcastToAll("[BOT] EXTRA TURN (decision card repeat symbol)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
@@ -1850,7 +1895,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             end
             if questExtraTurn then
                 questExtraTurn = false
-                msg("QUEST BONUS TURN — bot takes an extra turn (score 9).", CARD_COLORS.General)
+                broadcastToAll("[BOT] EXTRA TURN (quest bonus: score 9)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
@@ -1858,7 +1903,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
             end
             if tokenExtraTurn then
                 tokenExtraTurn = false
-                msg("EXTRA TURN (alliance token bonus).", CARD_COLORS.General)
+                broadcastToAll("[BOT] EXTRA TURN (alliance token bonus)", CARD_COLORS.General)
                 Wait.time(function()
                     bot.takeTurn(botSide, character, chapterCount, true)
                 end, 2)
