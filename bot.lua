@@ -87,7 +87,7 @@ local LANDMARK_DATA = {
     ["f07c41"] = { name = "Isengard",     region = "Enedwaith", quest = 1, note = "discard your grey card from the skill with fewest icons (tie: highest chapter; prefer chaining symbol)" },
     ["c48847"] = { name = "Minas Tirith", region = "Gondor",    units = 1, quest = 2 },
     ["87f456"] = { name = "Grond",        grond = true },
-    ["b645f6"] = { name = "The Shire",    note = "reveal next Decision card; play matching card top-left → bottom-right" },
+    ["b645f6"] = { name = "The Shire",    shire = true },
 }
 
 local REGION_ZONE_GUIDS = {"e80bf4", "449256", "80d93f", "9e8841", "c78a97", "99fa90", "33798b"}
@@ -435,6 +435,25 @@ local function getChapterCards()
     return available
 end
 
+-- All face-up cards in the chapter zone (used by The Shire — ignores coverage).
+-- Sorted left→right, then top→bottom within a column.
+local function getAllFaceUpChapterCards()
+    local zone = getObjectFromGUID(CHAPTER_ZONE_GUID)
+    if not zone then return {} end
+    local faceUp = {}
+    for _, obj in ipairs(zone.getObjects()) do
+        if obj.type == "Card" and not obj.is_face_down then
+            local pos = obj.getPosition()
+            table.insert(faceUp, {obj = obj, x = pos.x, z = pos.z, name = obj.getName()})
+        end
+    end
+    table.sort(faceUp, function(a, b)
+        if math.abs(a.x - b.x) > 0.5 then return a.x < b.x end
+        return a.z > b.z  -- higher z = top of column
+    end)
+    return faceUp
+end
+
 local function cardMatchesPriority(obj, priorityColor, preferred)
     if priorityColor == "Preferred" then
         for _, pc in ipairs(preferred) do
@@ -449,12 +468,12 @@ local function cardMatchesPriority(obj, priorityColor, preferred)
     return false
 end
 
-local function findBotCard(decision, charData, chapterCount)
-    local cards = getChapterCards()
+local function findBotCard(decision, charData, chapterCount, unrestricted, cards)
+    cards = cards or getChapterCards()
     if #cards == 0 then return nil end
 
-    -- Elves_IgnoreSkills: filter out any Skill-tagged cards
-    if hasEffect("Elves_IgnoreSkills") then
+    -- Elves_IgnoreSkills: filter out any Skill-tagged cards (skipped for The Shire)
+    if not unrestricted and hasEffect("Elves_IgnoreSkills") then
         local filtered = {}
         for _, c in ipairs(cards) do
             if not (c.obj and c.obj.hasTag("Skill")) then table.insert(filtered, c) end
@@ -859,8 +878,7 @@ local function advanceQuestTrack(botSide)
         local target = advisePlacement(botSide, 1, nil)
         if target then placeUnitsInRegion(botSide, target, 1) end
     elseif score == 9 then
-        questExtraTurn = true  -- caller checks and acts on this
-        msg("QUEST BONUS (score 9): extra turn flagged")
+        questExtraTurn = true
     elseif score == 12 then
         msg("QUEST BONUS (score 12): remove opponent's fortress")
         destroyPlayerFortress(botSide)
@@ -899,6 +917,9 @@ end
 
 local resolvePurpleMovement  -- forward declaration; defined after resolveBlueCard
 local resolveBaradDur        -- forward declaration; defined after announceCardEffect
+local announceCardEffect     -- forward declaration
+local applyCharacterPower    -- forward declaration
+local resolveShire           -- forward declaration; defined after applyCharacterPower
 local resolveGreyHavens      -- forward declaration; defined after claimAllianceToken
 
 local function resolveLandmarkEffect(tile, botSide, charData, onDone)
@@ -907,6 +928,8 @@ local function resolveLandmarkEffect(tile, botSide, charData, onDone)
         msg("LANDMARK: " .. tile.getName() .. " — add GUID " .. tile.getGUID() .. " to LANDMARK_DATA")
         if onDone then onDone() end; return
     end
+
+    if data.shire     then resolveShire(botSide, charData, onDone); return end
 
     if data.region    then placeFortressInRegion(botSide, data.region) end
     if data.units     then placeUnitsInRegion(botSide, data.region, data.units) end
@@ -1700,6 +1723,32 @@ local function applyCharacterPower(charData, card, decision, botSide)
     if charData.chainEffect and hasChain then
         applyPowerEffect(charData.chainEffect, card, botSide)
     end
+end
+
+resolveShire = function(botSide, charData, onDone)
+    msg("LANDMARK: The Shire → reveal Decision card (evaluate top-left → bottom-right)")
+    drawCard(function(decision)
+        if not decision then
+            msg("  → The Shire: no Decision card available")
+            if onDone then onDone() end; return
+        end
+        local shireDecision = { dir = "LR", priority = decision.priority, repeat_ = decision.repeat_ }
+        Wait.time(function()
+            local card = findBotCard(shireDecision, charData, nil, true, getAllFaceUpChapterCards())
+            if not card then
+                msg("  → The Shire: no chapter cards available")
+                if onDone then onDone() end; return
+            end
+            msg("PLAY: " .. card.desc, CARD_COLORS.Play)
+            if card.obj then
+                placeCardInBotZone(card.obj, botSide)
+                Wait.time(flipUncoveredCards, 0.8)
+            end
+            announceCardEffect(card, botSide, shireDecision)
+            applyCharacterPower(charData, card, shireDecision, botSide)
+            if onDone then onDone() end
+        end, 1.5)
+    end)
 end
 
 -- ================================================================
