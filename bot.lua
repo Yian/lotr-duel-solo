@@ -27,7 +27,7 @@ local lastRedTarget          = nil  -- region chosen by the red card this turn; 
 -- repeatSyms:  decision card symbols that trigger a repeat turn
 local SOLO_CHARACTERS = {
     ["Witch-King"]   = { powerColor = "Red",    powerEffect = "extraUnit",   repeatSyms = {"alien"},         preferred = {"RedPurple"} },
-    ["Galadriel"]    = { powerColor = "Red",    powerEffect = "extraUnit",   repeatSyms = {"ring"},          preferred = {"RedPurple"} },
+    ["Galadriel"]    = { powerColor = "Red",    powerEffect = "extraUnit",   repeatSyms = {"ring"},          preferred = {"RedPurple"}, prefixColor = "Purple" },
     ["Tom Bombadil"] = { powerColor = nil,      powerEffect = nil,  chainEffect = "coins3", repeatSyms = {"alien"},         preferred = {} },
     ["Saruman"]      = { powerColor = "Green",  powerEffect = "purpleMove2", repeatSyms = {"ring"},          preferred = {"Green"} },
     ["Elrond"]       = { powerColor = "Green",  powerEffect = "purpleMove2", repeatSyms = {"ring"},          preferred = {"Green"} },
@@ -255,8 +255,7 @@ local PREFERRED_HEX = {
 local function prefix()
     local name = currentCharacter or "BOT"
     local charData = SOLO_CHARACTERS and SOLO_CHARACTERS[name]
-    local pref = charData and charData.preferred and charData.preferred[1]
-    local hex = pref and PREFERRED_HEX[pref]
+    local hex = charData and PREFERRED_HEX[charData.prefixColor or charData.powerColor or ""]
     if hex then
         return "[[" .. hex .. "]" .. name .. "[-]] "
     end
@@ -808,7 +807,7 @@ local function resolveGrond(botSide)
     if zone then
         for _, obj in ipairs(zone.getObjects()) do
             if obj.hasTag("Fortress") and obj.hasTag(oppName) then
-                msg("Grond: returning " .. oppName .. "'s fortress from " .. rc(target.name))
+                broadcast("Grond: returning " .. oppName .. "'s fortress from " .. rc(target.name))
                 returnFortressToSupply(obj, oppName, oppSide)
                 break
             end
@@ -820,7 +819,7 @@ local function resolveGrond(botSide)
         local retreatTo = nil
         for _, adjName in ipairs(REGION_ADJ[target.name] or {}) do
             for _, r in ipairs(regions) do
-                if r.name == adjName and (r.playerU > 0 or r.playerFort) then
+                if r.name == adjName and r.playerU > 0 then
                     retreatTo = r; break
                 end
             end
@@ -1799,7 +1798,7 @@ function bot.takeTurn(botSide, character, chapterCount, skipRepeat)
     lastRedTarget          = nil
 
     local sideName = botSide == "Red" and "Sauron" or "Fellowship"
-    msg("====== BOT TURN (" .. character .. " / " .. sideName .. ") ======", CARD_COLORS.General)
+    msg("====== " .. character .. "'s TURN (" .. sideName .. ") ======", CARD_COLORS.General)
 
     -- Flip any cards the player uncovered on their turn before evaluating options.
     flipUncoveredCards()
