@@ -118,6 +118,9 @@ local ROMAN = {"I", "II", "III"}
 
 local availableColors = {"Yellow", "Red"}
 local cardCache = {}
+
+local SOLO_REFERENCE_URL = "https://steamusercontent-a.akamaihd.net/ugc/13029194871465747464/1FEEE3850B68A5CC769B6662E39342949D3FDCDE/"
+local soloRefGuid = nil
 local usedCards = {}
 
 LOGGING = true
@@ -274,9 +277,71 @@ function onCharacterCardClick(charKey)
     if menu then menu.call("selectCharacterFromCard", charKey) end
 end
 
+local function destroySoloReference()
+    if soloRefGuid then
+        local obj = getObjectFromGUID(soloRefGuid)
+        if obj then obj.destruct() end
+        soloRefGuid = nil
+    end
+end
+
+local function spawnSoloReference(botSide)
+    destroySoloReference()
+    -- Find the helpsheet nearest to the bot's landmark zone
+    local lmZone = getObjectFromGUID(players[botSide].playZones["Landmark"])
+    if not lmZone then return end
+    local lmPos = lmZone.getPosition()
+    local best, bestDist = nil, math.huge
+    for _, obj in ipairs(getObjectsWithTag("Helpsheet")) do
+        local p = obj.getPosition()
+        local dx, dz = p.x - lmPos.x, p.z - lmPos.z
+        local d = math.sqrt(dx*dx + dz*dz)
+        if d < bestDist then bestDist = d; best = obj end
+    end
+    if not best then return end
+    local pos   = best.getPosition()
+    local rot   = best.getRotation()
+    local scale = best.getScale()
+    -- Clone the rules PDF as a template so we use a valid TTS prefab type
+    local template = getObjectFromGUID(RULES_GUID)
+    if not template then return end
+    local data = template.getData()
+    data.CustomPDF.PDFUrl  = SOLO_REFERENCE_URL
+    data.CustomPDF.PDFPage = 6
+    data.Nickname  = "Solo Reference"
+    data.Locked    = true
+    data.Transform.posX   = pos.x
+    data.Transform.posY   = pos.y - 20  -- spawn below table while PDF loads
+    data.Transform.posZ   = pos.z
+    data.Transform.rotX   = rot.x
+    data.Transform.rotY   = rot.y
+    data.Transform.rotZ   = rot.z
+    data.Transform.scaleX = scale.x
+    data.Transform.scaleY = 1
+    data.Transform.scaleZ = scale.z
+    local ref = spawnObjectData({ data = data })
+    if not ref then return end
+    local refGuid  = ref.getGUID()
+    local bestGuid = best.getGUID()
+    soloRefGuid = refGuid
+    Wait.time(function()
+        local r = getObjectFromGUID(refGuid)
+        local b = getObjectFromGUID(bestGuid)
+        if not r or r.isDestroyed() or not b then return end
+        local refB  = r.getBoundsNormalized()
+        local bestB = b.getBoundsNormalized()
+        local bs    = b.getScale()
+        local sx = (bestB.size.x * bs.x) / refB.size.x
+        local sz = (bestB.size.z * bs.z) / refB.size.z
+        r.setScale({sx, 1, sz})
+        r.setPositionSmooth({pos.x, pos.y + 0.15, pos.z}, false, true)
+    end, 3.0)
+end
+
 --- Spawns the solo bot's Decision deck (12 encoded cards) in their player area
 function spawnSoloComponents()
     bot.spawnDeck(game.botSide)
+    spawnSoloReference(game.botSide)
 end
 
 --- Coroutine that starts a new chapter, handling setup and initialization
@@ -359,6 +424,7 @@ function setSoloMode(args)
     game.solo         = args.enabled ~= false
     game.botSide      = args.botSide      or game.botSide
     game.botCharacter = args.character    or game.botCharacter
+    if not game.solo then destroySoloReference() end
 end
 
 function botEndTurn()

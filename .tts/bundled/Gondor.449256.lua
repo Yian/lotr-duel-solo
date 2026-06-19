@@ -1829,11 +1829,11 @@ local players = {
             ["Wizards"] = false,
             ["Eagles"] = false
         },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Purple"] = {}, ["Landmark"] = {}},
         movesLeft = 0,
         newRegion = "",
         skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
+        playZones = {["Skill"] = "2aecee", ["Yellow"] = "0a041e", ["Blue"] = "5b6b27", ["Green"] = "2c6509", ["Red"] = "34171f", ["Purple"] = "f2db0e", ["Landmark"] = "a4b9d6", ["Allies"] = "964d61"},
         coinBag = "292fbe",
         tracker = {guid = "e96f15", posX = "-5.56", offset = 0.837},
         fontColor = "Yellow"
@@ -1872,11 +1872,11 @@ local players = {
             ["The Shire"] = false,
             ["Grond"] = false
         },
-        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Landmark"] = {}},
+        passiveEffects = {["Yellow"] = {}, ["Blue"] = {}, ["Green"] = {}, ["Red"] = {}, ["Purple"] = {}, ["Landmark"] = {}},
         movesLeft = 0,
         newRegion = "",
         skills = {["Ruse"] = 0, ["Strength"] = 0, ["Courage"] = 0, ["Knowledge"] = 0, ["Leadership"] = 0},
-        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
+        playZones = {["Skill"] = "3f0f1e", ["Yellow"] = "d3ed3d", ["Blue"] = "b8ae9c", ["Green"] = "fc1d0e", ["Red"] = "bcf348", ["Purple"] = "366560", ["Landmark"] = "dd1e57", ["Allies"] = "1abe3e"},
         coinBag = "6f7684",
         tracker = {guid = "cec60a", posX = "-11.48", offset = 0.83},
         fontColor = "Black"
@@ -2186,6 +2186,33 @@ end
 
 function player.getCoinCount(player_)
     return getObjectFromGUID(player_.coinBag).getQuantity()
+end
+
+local COIN_CHEST_GUID = "7406d0"
+
+function player.addCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    for i = 1, n do
+        Wait.time(function()
+            bag.putObject(chest.takeObject())
+        end, (i - 1) * 0.2)
+    end
+    Wait.time(function() bag.call("refreshCounter") end, n * 0.2 + 0.3)
+end
+
+function player.removeCoins(player_, n)
+    local chest = getObjectFromGUID(COIN_CHEST_GUID)
+    local bag   = getObjectFromGUID(player_.coinBag)
+    if not chest or not bag or n < 1 then return end
+    local toRemove = math.min(n, bag.getQuantity())
+    for i = 1, toRemove do
+        Wait.time(function()
+            chest.putObject(bag.takeObject())
+        end, (i - 1) * 0.2)
+    end
+    Wait.time(function() bag.call("refreshCounter") end, toRemove * 0.2 + 0.3)
 end
 
 function player.getRacesCount(player_)
