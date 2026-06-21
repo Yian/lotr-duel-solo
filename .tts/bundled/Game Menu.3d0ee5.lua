@@ -304,8 +304,8 @@ local pageIndex = 1
 local mainButton = "CONFIRM"
 local pages = {
     { title = "PROMO_TILES", id = "promoTiles" },
-    { title = "EXPANSIONS",  id = "expansions" },
     { title = "GAME_MODE",   id = "gameMode" },
+    { title = "EXPANSIONS",  id = "expansions" },
 }
 
 function onLoad()
@@ -352,13 +352,16 @@ function nextPage(player, input)
     self.UI.hide(pages[pageIndex - 1].id)
     self.UI.show(pages[pageIndex].id)
 
+    if pageIndex == 2 then
+        -- Game mode page: mode buttons handle navigation, hide main button
+        self.UI.hide("mainBtn")
+        self.UI.show("backBtn")
+    end
     if pageIndex == #pages then
         mainButton = "START_GAME"
         self.UI.setAttribute("mainBtn", "onClick", "setupChapter")
         self.UI.setAttribute("mainBtnText", "text", loc.get(mainButton, Global.getVar("LANG")))
-    end
-    if pageIndex == 2 then
-        self.UI.show("backBtn")
+        self.UI.show("mainBtn")
     end
 end
 
@@ -369,13 +372,14 @@ function prevPage(player, input)
     if soloPage == 2 then
         destroyCharacterCards()
         self.UI.show("sideSelector")
-        self.UI.setAttribute("setupTitle", "text", "Side:")
+        self.UI.setAttribute("setupTitle", "text", "Choose a side:")
         soloPage = 1
         return
     elseif soloPage == 1 then
         self.UI.hide("sideSelector")
         self.UI.show("gameMode")
         self.UI.setAttribute("setupTitle", "text", loc.get(pages[pageIndex].title, Global.getVar("LANG")))
+        self.UI.hide("mainBtn")
         soloPage = 0
         return
     end
@@ -386,10 +390,14 @@ function prevPage(player, input)
     self.UI.hide(pages[pageIndex + 1].id)
     self.UI.show(pages[pageIndex].id)
 
-    if pageIndex < #pages then
+    if pageIndex == 2 then
+        -- Back to game mode: hide main button again
+        self.UI.hide("mainBtn")
+    else
         mainButton = "CONFIRM"
         self.UI.setAttribute("mainBtn", "onClick", "nextPage")
         self.UI.setAttribute("mainBtnText", "text", loc.get(mainButton, Global.getVar("LANG")))
+        self.UI.show("mainBtn")
     end
     if pageIndex == 1 then
         self.UI.hide("backBtn")
@@ -723,13 +731,25 @@ function selectMode(player, mode)
         setup["solo"] = true
         self.UI.hide("gameMode")
         self.UI.show("sideSelector")
-        self.UI.setAttribute("setupTitle", "text", "Side:")
+        self.UI.setAttribute("setupTitle", "text", "Choose a side:")
         soloPage = 1
+        -- Show start button for solo sub-page progression
+        mainButton = "START_GAME"
+        self.UI.setAttribute("mainBtn", "onClick", "setupChapter")
+        self.UI.setAttribute("mainBtnText", "text", loc.get(mainButton, Global.getVar("LANG")))
+        self.UI.show("mainBtn")
     else
         setup["solo"] = false
         soloPage = 0
-        self.UI.setAttribute("mode2PlayerBtn", "color", "rgba(250,197,28,0.85)")
-        self.UI.setAttribute("modeSoloBtn",    "color", "rgba(255,255,255,0.35)")
+        -- Advance directly to expansions (allies) page
+        pageIndex = #pages
+        self.UI.hide("gameMode")
+        self.UI.show("expansions")
+        self.UI.setAttribute("setupTitle", "text", loc.get(pages[pageIndex].title, Global.getVar("LANG")))
+        mainButton = "START_GAME"
+        self.UI.setAttribute("mainBtn", "onClick", "setupChapter")
+        self.UI.setAttribute("mainBtnText", "text", loc.get(mainButton, Global.getVar("LANG")))
+        self.UI.show("mainBtn")
     end
 end
 
@@ -812,7 +832,7 @@ function spawnCharacterCards()
     self.setScale({11, 1, 11})
     local p = self.getPosition()
     self.setPosition({p.x, p.y, p.z - 3})
-    self.UI.setAttribute("mainBtn", "offsetXY", "0 -2200")
+    self.UI.setAttribute("mainBtn", "offsetXY", "0 -1900")
     Wait.time(function() selectCharacterFromCard(setup["botCharacter"]) end, 0.6)
 end
 
