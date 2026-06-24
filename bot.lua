@@ -137,6 +137,10 @@ local REGION_ADJ = {
 local PURPLE_CARD_DATA = {
     ["e20359"] = { coins = 1, unitRemove = 2, move = 0 },
     ["09d68f"] = { coins = 0, unitRemove = 0, move = 3 },
+    ["1aa233"] = { coins = 0, unitRemove = 1, move = 2 },
+    ["5b95ab"] = { coins = 2, unitRemove = 1, move = 0 },
+    ["53abd8"] = { coins = 1, unitRemove = 1, move = 1 },
+    ["8988e1"] = { coins = 1, unitRemove = 0, move = 2 },
 }
 
 -- Maps alliance token GUID → effect key
@@ -1113,17 +1117,18 @@ local function claimAllianceToken(tokenGuid, botSide, decision)
 end
 
 local function removePlayerCoins(botSide, n)
-    local oppSide = (players[botSide].name == "Sauron") and "Fellowship" or "Sauron"
-    local oppPlayer = players[oppSide]
+    local oppColor = (botSide == "Red") and "Yellow" or "Red"
+    local oppPlayer = players[oppColor]
     if oppPlayer then
         players.removeCoins(oppPlayer, n)
         msg("  → removed " .. n .. " coin(s) from player", CARD_COLORS.Purple)
     end
 end
 
-local function removePlayerUnit(botSide)
+local function removePlayerUnits(botSide, count)
     local regions = getRegionData(botSide)
-    local oppName = (players[botSide].name == "Sauron") and "Fellowship" or "Sauron"
+    local oppColor = (botSide == "Red") and "Yellow" or "Red"
+    local oppName  = players[oppColor].name
 
     local function adjToBotUnit(regionName)
         for _, adj in ipairs(REGION_ADJ[regionName] or {}) do
@@ -1134,50 +1139,60 @@ local function removePlayerUnit(botSide)
         return false
     end
 
-    local target = nil
-    for _, r in ipairs(regions) do
-        if r.playerU == 1 and not r.playerFort then target = r; break end
+    -- Build priority-ordered region list (deduplicated)
+    local ordered, seen = {}, {}
+    local function addIfNew(r)
+        if not seen[r.name] then seen[r.name] = true; table.insert(ordered, r) end
     end
-    if not target then
-        for _, r in ipairs(regions) do
-            if r.playerU > 0 and not r.playerFort and adjToBotUnit(r.name) then target = r; break end
-        end
-    end
-    if not target then
-        for _, r in ipairs(regions) do
-            if r.playerU == 1 and r.playerFort then target = r; break end
-        end
-    end
-    if not target then
-        for _, r in ipairs(regions) do
-            if r.playerU > 0 and adjToBotUnit(r.name) then target = r; break end
-        end
-    end
-    if not target then
-        local candidates = {}
-        for _, r in ipairs(regions) do
-            if r.playerU > 0 then table.insert(candidates, r) end
-        end
-        if #candidates > 0 then
-            target = candidates[math.random(#candidates)]
-            msg("  → no priority match — roll die → " .. rc(target.name))
-        end
-    end
+    for _, r in ipairs(regions) do if r.playerU == 1 and not r.playerFort                       then addIfNew(r) end end
+    for _, r in ipairs(regions) do if r.playerU > 0  and not r.playerFort and adjToBotUnit(r.name) then addIfNew(r) end end
+    for _, r in ipairs(regions) do if r.playerU == 1 and r.playerFort                           then addIfNew(r) end end
+    for _, r in ipairs(regions) do if r.playerU > 0  and adjToBotUnit(r.name)                  then addIfNew(r) end end
+    for _, r in ipairs(regions) do if r.playerU > 0                                             then addIfNew(r) end end
 
-    if not target then msg("  (no player units to remove)"); return end
-
-    local zoneGuid = REGION_BY_NAME[target.name]
-    local zone = zoneGuid and getObjectFromGUID(zoneGuid)
-    if zone then
-        for _, obj in ipairs(zone.getObjects()) do
-            if obj.hasTag("Unit") and obj.hasTag(oppName) then
-                msg("  → removed player unit from " .. rc(target.name), CARD_COLORS.Placement)
-                obj.destruct()
-                return
+    -- Collect targets up front to avoid stale zone data on multiple removals
+    local toRemove, removedGuids = {}, {}
+    for _, r in ipairs(ordered) do
+        if #toRemove >= count then break end
+        local zone = getObjectFromGUID(REGION_BY_NAME[r.name])
+        if zone then
+            for _, obj in ipairs(zone.getObjects()) do
+                if #toRemove >= count then break end
+                if obj.hasTag("Unit") and obj.hasTag(oppName) and not removedGuids[obj.getGUID()] then
+                    table.insert(toRemove, { obj = obj, region = r.name })
+                    removedGuids[obj.getGUID()] = true
+                end
             end
         end
     end
-    msg("  (unit object not found in " .. rc(target.name) .. ")")
+
+    if #toRemove == 0 then
+        msg("  (no player units to remove)")
+        if #ordered == 0 then msg("  → roll die (no priority match)") end
+        return
+    end
+
+    -- Find a supply unit position to return pieces to (any same-faction unit not in a region)
+    local supplyPos = nil
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type ~= "Bag" and obj.hasTag("Unit") and obj.hasTag(oppName) then
+            local inRegion = false
+            for _, g in ipairs(REGION_ZONE_GUIDS) do
+                local z = getObjectFromGUID(g)
+                if z then for _, zo in ipairs(z.getObjects()) do if zo == obj then inRegion = true; break end end end
+                if inRegion then break end
+            end
+            if not inRegion then supplyPos = obj.getPosition(); break end
+        end
+    end
+
+    for i, item in ipairs(toRemove) do
+        local dest = supplyPos
+            and { supplyPos.x + (i - 1) * 0.6, supplyPos.y, supplyPos.z }
+            or  { -30 + (i - 1) * 0.6, 2, 0 }
+        item.obj.setPositionSmooth(dest, false, false)
+        msg("  → removed player unit from " .. rc(item.region), CARD_COLORS.Placement)
+    end
 end
 
 resolvePurpleMovement = function(botSide, count)
@@ -1303,9 +1318,7 @@ local function resolvePurpleCard(card, botSide)
         return
     end
     if data.coins and data.coins > 0 then removePlayerCoins(botSide, data.coins) end
-    if data.unitRemove and data.unitRemove > 0 then
-        for _ = 1, data.unitRemove do removePlayerUnit(botSide) end
-    end
+    if data.unitRemove and data.unitRemove > 0 then removePlayerUnits(botSide, data.unitRemove) end
     if data.move and data.move > 0 then
         local moveCount = hasEffect("Ents_TripleManeuver") and data.move * 3 or data.move
         if hasEffect("Ents_TripleManeuver") then msg("  → ×3 movement (Ents token)") end
